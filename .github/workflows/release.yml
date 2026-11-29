@@ -1,0 +1,92 @@
+name: Release
+
+on:
+  push:
+    branches: [main]
+  # Started by automerge.yml after a release pull request merges.
+  workflow_dispatch:
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  pull-requests: write
+  actions: write
+  checks: read
+
+jobs:
+  release-please:
+    runs-on: ubuntu-latest
+    outputs:
+      released: ${{ steps.rp.outputs.release_created }}
+      tag: ${{ steps.rp.outputs.tag_name }}
+      version: ${{ steps.rp.outputs.version }}
+    steps:
+      - id: rp
+        uses: googleapis/release-please-action@v4
+        with:
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+      - uses: actions/checkout@v4
+      # Pull requests opened with the built in token do not start CI by themselves, and
+      # GitHub does not tell other workflows when a run started that way finishes. So this
+      # job, which always runs the current code from main, does it all: it starts CI on
+      # the open release pull request, waits for that run, then asks the merge script
+      # (.github/scripts/automerge.sh) to merge it if every rule is met. It looks for the
+      # pull request itself because release-please reports nothing when its pull request
+      # was already up to date, and it always starts CI, so a pull request left open recovers.
+      - name: Run CI on the release pull request and merge it when it passes
+        if: ${{ vars.AUTOMERGE != 'off' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          BRANCH=$(gh api "repos/$REPO/pulls?state=open&per_page=100" \
+            --jq '[.[] | select(.head.ref | startswith("release-please--")) | .head.ref][0] // empty')
+          if [ -z "$BRANCH" ]; then echo "No release pull request is open."; exit 0; fi
+          SHA=$(gh api "repos/$REPO/branches/$BRANCH" --jq .commit.sha)
+
+          # Remember the runs that exist, so the wait below cannot latch onto an old run
+          # that already finished on this same commit.
+          KNOWN=$(gh run list --workflow ci.yml --branch "$BRANCH" --event workflow_dispatch --limit 50 \
+            --json databaseId --jq '[.[].databaseId]')
+          gh workflow run ci.yml --ref "$BRANCH"
+          RUN_ID=""
+          for _ in $(seq 1 30); do
+            RUN_ID=$(gh run list --workflow ci.yml --branch "$BRANCH" --event workflow_dispatch --limit 50 \
+              --json databaseId,headSha --jq "[.[] | select(.headSha == \"$SHA\" and ([.databaseId] | inside($KNOWN) | not))] | first | .databaseId // empty")
+            [ -n "$RUN_ID" ] && break
+            sleep 5
+          done
+          [ -n "$RUN_ID" ] || { echo "CI did not start on $BRANCH"; exit 1; }
+
+          echo "Waiting for CI run $RUN_ID on ${SHA:0:7}."
+          if ! gh run watch "$RUN_ID" --exit-status > /dev/null; then
+            echo "CI failed on the release pull request, so it was not merged."
+            exit 1
+          fi
+          SHA="$SHA" BRANCH="$BRANCH" .github/scripts/automerge.sh
+
+  # Attaches the built package to the GitHub release. Other projects install a release
+  # straight from its tag, so no package registry or token is needed.
+  publish-package:
+    needs: release-please
+    if: ${{ needs.release-please.outputs.released == 'true' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.release-please.outputs.tag }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: pip install build
+      - run: python -m build
+      - name: Attach the files to the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "${{ needs.release-please.outputs.tag }}" dist/* --clobber
