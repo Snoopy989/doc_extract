@@ -119,7 +119,7 @@ def test_version_falls_back_when_not_installed(monkeypatch: pytest.MonkeyPatch) 
 
     monkeypatch.setattr("importlib.metadata.version", missing)
     try:
-        assert importlib.reload(doc_extract).__version__ == "0.0.0"
+        assert importlib.reload(doc_extract).__version__ == "unknown"
     finally:
         monkeypatch.undo()
         importlib.reload(doc_extract)
