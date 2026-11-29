@@ -12,7 +12,7 @@ from .word import extract_docx
 try:
     __version__ = version("doc_extract")
 except PackageNotFoundError:  # running from a source checkout that is not installed
-    __version__ = "0.0.0"
+    __version__ = "unknown"
 
 __all__ = [
     "Block",
