@@ -82,6 +82,23 @@ def test_paragraph_cleanup() -> None:
     assert paragraphs(raw) == ["A paragraph split over lines.", "Second one."]
     assert paragraphs("") == []
     assert paragraphs("with\x00nulls") == ["withnulls"]
+    assert paragraphs("high\u2010\nlighting and soft\u00ad\nhyphen") == [
+        "highlighting and softhyphen"
+    ]
+    assert paragraphs("Chapter\xa01.\xa0Intro") == ["Chapter 1. Intro"]
+
+
+def test_pdf_without_a_title_in_its_metadata_has_none(tmp_path: Path) -> None:
+    from reportlab.pdfgen import canvas
+
+    path = tmp_path / "untitled.pdf"
+    c = canvas.Canvas(str(path))
+    c.setTitle("")
+    c.bookmarkPage("a")
+    c.addOutlineEntry("Contents", "a", level=0)
+    c.drawString(72, 750, "Some text.")
+    c.save()
+    assert extract(path).title is None
 
 
 def test_text_joins_blocks(sample_docx: Path) -> None:
