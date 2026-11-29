@@ -42,7 +42,17 @@ The package returns text, headings and Word tables only. Everything below is ski
 
 Possible approaches: OCR for images and scans, a table detector for PDFs, describing figures with a vision model and storing the description as text, converting equations to text, and returning images and charts as separate items with their page number so the app can show them.
 
-## 3. Other ideas
+## 3. Seen on two real books (an outlier analysis textbook and an anomaly detection book)
+
+- Running page headers and page numbers end up in the text, for example "42 CHAPTER 2. PROBABILISTIC MODELS FOR OUTLIER DETECTION" at the start of a page. A fix is to drop short first or last lines that repeat across pages once digits are ignored. It needs a safe threshold so real headings are not removed.
+- Equations come out garbled: subscripts flatten (`Xi`), summation signs and fractions lose their structure, and an equation can split a paragraph in two.
+- Tables flatten into a run of words, with columns mixed together.
+- Axis labels and tick numbers from charts leak into the text (`-3 -2 -1 0 1 2 3 0 0.05 0.1`).
+- Each PDF page is one block of about 3000 characters. The worker's chunking has to split it, and the page number must follow each chunk.
+- Pages that are only a picture return no text (4 of 65 pages in one book, such as the cover).
+- Some PDFs have a junk metadata title (reportlab writes "untitled"). The worker should fall back to the file name when the title looks useless.
+
+## 4. Other ideas
 
 - PDFs with no outline: detect headings from font size, since today they come only from the PDF's own bookmarks.
 - Paragraph breaks in PDFs from the vertical gap between lines. Today each page is one block unless the text has blank lines.
