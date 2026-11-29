@@ -1,0 +1,97 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+import doc_extract
+from doc_extract import ExtractionError, UnsupportedFileType, extract
+from doc_extract.cli import main
+from doc_extract.pdf import paragraphs
+
+
+def test_pdf_returns_pages_headings_and_title(sample_pdf: Path) -> None:
+    doc = extract(sample_pdf)
+    assert doc.file_type == "pdf"
+    assert doc.page_count == 3
+    assert doc.title == "A Test Book"
+    headings = [(b.text, b.level, b.page) for b in doc.blocks if b.kind == "heading"]
+    assert headings == [("Chapter One", 1, 1), ("A Section", 2, 2)]
+    paras = [(b.text, b.page) for b in doc.blocks if b.kind == "paragraph"]
+    assert paras[0] == ("The tides follow the moon. They rise and fall twice a day.", 1)
+    assert paras[1] == ("Second page text.", 2)
+    assert len(paras) == 2  # the blank page adds nothing
+
+
+def test_pdf_blocks_are_in_reading_order(sample_pdf: Path) -> None:
+    kinds = [(b.kind, b.page) for b in extract(sample_pdf).blocks]
+    assert kinds == [("heading", 1), ("paragraph", 1), ("heading", 2), ("paragraph", 2)]
+
+
+def test_docx_returns_headings_paragraphs_and_tables(sample_docx: Path) -> None:
+    doc = extract(sample_docx)
+    assert doc.file_type == "docx"
+    assert doc.page_count is None
+    assert doc.title == "A Test Report"
+    assert [(b.kind, b.text, b.level) for b in doc.blocks] == [
+        ("heading", "Introduction", 1),
+        ("paragraph", "First paragraph.", None),
+        ("heading", "Details", 2),
+        ("paragraph", "Second paragraph.", None),
+        ("table", "Name | Value\nalpha | 1", None),
+    ]
+    assert all(b.page is None for b in doc.blocks)
+
+
+def test_file_type_is_decided_by_extension_ignoring_case(sample_pdf: Path, tmp_path: Path) -> None:
+    upper = tmp_path / "SHOUT.PDF"
+    upper.write_bytes(sample_pdf.read_bytes())
+    assert extract(upper).file_type == "pdf"
+
+
+def test_unreadable_and_unsupported_files(tmp_path: Path) -> None:
+    broken = tmp_path / "broken.pdf"
+    broken.write_bytes(b"this is not a pdf")
+    with pytest.raises(ExtractionError):
+        extract(broken)
+    bad_docx = tmp_path / "bad.docx"
+    bad_docx.write_bytes(b"nor is this")
+    with pytest.raises(ExtractionError):
+        extract(bad_docx)
+    with pytest.raises(ExtractionError):
+        extract(tmp_path / "missing.pdf")
+    old = tmp_path / "old.doc"
+    old.write_bytes(b"x")
+    with pytest.raises(UnsupportedFileType, match=r"Save it as \.docx"):
+        extract(old)
+    txt = tmp_path / "notes.txt"
+    txt.write_text("hello")
+    with pytest.raises(UnsupportedFileType):
+        extract(txt)
+
+
+def test_paragraph_cleanup() -> None:
+    raw = "A para-\r\ngraph split over\r\nlines.\r\n\r\nSecond one.\r\n   \r\n\r\n"
+    assert paragraphs(raw) == ["A paragraph split over lines.", "Second one."]
+    assert paragraphs("") == []
+    assert paragraphs("with\x00nulls") == ["withnulls"]
+
+
+def test_text_joins_blocks(sample_docx: Path) -> None:
+    assert extract(sample_docx).text().startswith("Introduction\n\nFirst paragraph.")
+
+
+def test_cli_prints_json_and_reports_errors(
+    sample_docx: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert main([str(sample_docx)]) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data["title"] == "A Test Report"
+    assert data["blocks"][0]["kind"] == "heading"
+    assert main([str(tmp_path / "nope.pdf")]) == 1
+    assert "error:" in capsys.readouterr().err
+
+
+def test_version_is_set() -> None:
+    assert doc_extract.__version__

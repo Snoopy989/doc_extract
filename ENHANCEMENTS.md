@@ -22,6 +22,8 @@ Revisit PyMuPDF only if every permissive option is clearly worse. Then the choic
 
 ## 2. Other ideas
 
+- PDFs with no outline: detect headings from font size, since today they come only from the PDF's own bookmarks.
+- Paragraph breaks in PDFs from the vertical gap between lines. Today each page is one block unless the text has blank lines.
 - OCR for scanned PDFs.
 - Legacy Word `.doc` files, which need a conversion step.
 - Table extraction as structured data.

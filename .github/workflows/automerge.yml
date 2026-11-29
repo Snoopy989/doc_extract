@@ -1,0 +1,33 @@
+name: Auto merge
+
+# Merges Dependabot pull requests, but only after CI passed on the exact commit. (Release
+# pull requests are merged by the last job in ci.yml, because runs started by the built
+# in token are not reported here.) The rules are in .github/scripts/automerge.sh. To pause everything, set the
+# repository variable AUTOMERGE to "off" (Settings, Secrets and variables, Variables).
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+jobs:
+  merge:
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      vars.AUTOMERGE != 'off'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+      checks: read
+    steps:
+      # Checks out the default branch, never the pull request's code.
+      - uses: actions/checkout@v4
+      - name: Merge if every rule is met
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+        run: .github/scripts/automerge.sh
