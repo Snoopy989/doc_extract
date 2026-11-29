@@ -29,7 +29,7 @@ jobs:
         with:
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # Pull requests opened with the built in token do not start CI by themselves, and
       # GitHub does not tell other workflows when a run started that way finishes. So this
       # job, which always runs the current code from main, does it all: it starts CI on
@@ -78,7 +78,7 @@ jobs:
     if: ${{ needs.release-please.outputs.released == 'true' }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.release-please.outputs.tag }}
       - uses: actions/setup-python@v7
