@@ -21,6 +21,8 @@ def sample_pdf(tmp_path: Path) -> Path:
     c.showPage()
     c.bookmarkPage("p2")
     c.addOutlineEntry("A Section", "p2", level=1)
+    c.bookmarkPage("p2b")
+    c.addOutlineEntry(" ", "p2b", level=1)  # an outline entry with no title is ignored
     c.drawString(72, 750, "Second page text.")
     c.showPage()
     c.showPage()  # a blank third page
@@ -33,6 +35,7 @@ def sample_docx(tmp_path: Path) -> Path:
     path = tmp_path / "report.docx"
     doc = Document()
     doc.core_properties.title = "A Test Report"
+    doc.add_heading("A Title", level=0)
     doc.add_heading("Introduction", level=1)
     doc.add_paragraph("First paragraph.")
     doc.add_paragraph("")

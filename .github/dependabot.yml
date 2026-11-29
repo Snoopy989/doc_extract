@@ -1,12 +1,13 @@
 version: 2
 updates:
+  # Version updates are off for Python. They only raise the minimum versions in
+  # pyproject.toml, which is not useful for a package other projects install. Security
+  # updates still arrive, and the weekly audit (security.yml) checks for advisories.
   - package-ecosystem: pip
     directory: /
+    open-pull-requests-limit: 0
     schedule:
       interval: weekly
-    groups:
-      minor-and-patch:
-        update-types: [minor, patch]
   - package-ecosystem: github-actions
     directory: /
     schedule:

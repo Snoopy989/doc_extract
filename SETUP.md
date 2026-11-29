@@ -6,7 +6,7 @@ This repo is public, so anyone can read it and open pull requests. Do these once
 2. **Settings, Actions, General, Fork pull request workflows:** choose "Require approval for all outside collaborators".
 3. **Settings, General, Pull Requests:** tick "Automatically delete head branches".
 4. **Settings, Advanced Security:** turn on Dependabot alerts and security updates, secret scanning, push protection and private vulnerability reporting.
-5. **Settings, Rules, Rulesets:** new branch ruleset named `main`, Active, targeting the default branch. Tick restrict deletions, block force pushes, and require a pull request with 0 approvals. Add "require status checks" with `check` and `secrets` once CI has run once. Rulesets are free on public repos.
+5. **Settings, Rules, Rulesets:** choose New ruleset, then Import a ruleset, and upload `.github/rulesets/main.json`. It restricts deletions, blocks force pushes, requires a pull request (0 approvals, squash only) and requires the `check` and `secrets` checks. Import it after CI has run once, so the checks exist. Rulesets are free on public repos.
 6. **On your computer:** `pip install pre-commit && pre-commit install`.
 
 Release and Dependabot pull requests merge themselves once every check passes and the change touches only version files (releases) or is a patch or minor update (Dependabot). To pause that, add a repository variable named `AUTOMERGE` with the value `off`. No token is needed.
