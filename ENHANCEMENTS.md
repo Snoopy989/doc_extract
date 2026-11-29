@@ -20,16 +20,33 @@ How to compare: run each on a sample of the real books and score them on text or
 
 Revisit PyMuPDF only if every permissive option is clearly worse. Then the choices are a commercial licence from Artifex, or running PyMuPDF as a separate program that this package calls over the command line, with a lawyer's review first.
 
-## 2. Other ideas
+## 2. Embedded content that is not extracted today
+
+The package returns text, headings and Word tables only. Everything below is skipped or comes out badly.
+
+| Content | PDF | Word |
+| --- | --- | --- |
+| Pictures, photos, diagrams | skipped | skipped |
+| Text inside images (scans, screenshots) | skipped, needs OCR | skipped, needs OCR |
+| Captions and alt text for figures | not tied to the figure | skipped |
+| Tables | come out as plain lines, order may be wrong | work, but merged cells are not handled |
+| Charts and graphs | skipped | skipped |
+| Equations and formulas | come out as odd characters or are lost | skipped |
+| Text boxes and sidebars | order may be wrong | skipped |
+| Footnotes and endnotes | mixed into the page text | skipped |
+| Headers and footers | repeat on every page | skipped |
+| Comments and tracked changes | not applicable | skipped |
+| Hyperlinks (the link target) | skipped | skipped |
+| Embedded files and objects (a spreadsheet inside a document) | skipped | skipped |
+| Form fields and annotations | skipped | not applicable |
+
+Possible approaches: OCR for images and scans, a table detector for PDFs, describing figures with a vision model and storing the description as text, converting equations to text, and returning images and charts as separate items with their page number so the app can show them.
+
+## 3. Other ideas
 
 - PDFs with no outline: detect headings from font size, since today they come only from the PDF's own bookmarks.
 - Paragraph breaks in PDFs from the vertical gap between lines. Today each page is one block unless the text has blank lines.
 - Remove repeated page headers, footers and page numbers from PDFs, so they do not end up inside chunks.
-- Multi column pages, footnotes and sidebars in PDFs, where reading order can be wrong.
-- Table detection in PDFs. Today a table in a PDF comes out as plain text lines. Word tables already work.
-- Pictures: captions and text inside images (needs OCR). Today images are ignored.
-- Word: text boxes, footnotes, headers and footers, and merged table cells.
-- OCR for scanned PDFs.
+- Multi column pages in PDFs, where reading order can be wrong.
 - Legacy Word `.doc` files, which need a conversion step.
-- Table extraction as structured data.
-- More file types (PowerPoint, HTML, plain text).
+- More file types (PowerPoint, HTML, plain text, Excel).
