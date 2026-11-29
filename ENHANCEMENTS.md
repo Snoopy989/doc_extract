@@ -24,6 +24,11 @@ Revisit PyMuPDF only if every permissive option is clearly worse. Then the choic
 
 - PDFs with no outline: detect headings from font size, since today they come only from the PDF's own bookmarks.
 - Paragraph breaks in PDFs from the vertical gap between lines. Today each page is one block unless the text has blank lines.
+- Remove repeated page headers, footers and page numbers from PDFs, so they do not end up inside chunks.
+- Multi column pages, footnotes and sidebars in PDFs, where reading order can be wrong.
+- Table detection in PDFs. Today a table in a PDF comes out as plain text lines. Word tables already work.
+- Pictures: captions and text inside images (needs OCR). Today images are ignored.
+- Word: text boxes, footnotes, headers and footers, and merged table cells.
 - OCR for scanned PDFs.
 - Legacy Word `.doc` files, which need a conversion step.
 - Table extraction as structured data.

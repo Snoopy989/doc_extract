@@ -1,8 +1,13 @@
 from __future__ import annotations
 
+import importlib
 import json
+import runpy
+import sys
+from importlib.metadata import PackageNotFoundError
 from pathlib import Path
 
+import pypdfium2 as pdfium
 import pytest
 
 import doc_extract
@@ -35,6 +40,7 @@ def test_docx_returns_headings_paragraphs_and_tables(sample_docx: Path) -> None:
     assert doc.page_count is None
     assert doc.title == "A Test Report"
     assert [(b.kind, b.text, b.level) for b in doc.blocks] == [
+        ("heading", "A Title", 1),
         ("heading", "Introduction", 1),
         ("paragraph", "First paragraph.", None),
         ("heading", "Details", 2),
@@ -79,7 +85,7 @@ def test_paragraph_cleanup() -> None:
 
 
 def test_text_joins_blocks(sample_docx: Path) -> None:
-    assert extract(sample_docx).text().startswith("Introduction\n\nFirst paragraph.")
+    assert extract(sample_docx).text().startswith("A Title\n\nIntroduction\n\nFirst paragraph.")
 
 
 def test_cli_prints_json_and_reports_errors(
@@ -95,3 +101,36 @@ def test_cli_prints_json_and_reports_errors(
 
 def test_version_is_set() -> None:
     assert doc_extract.__version__
+
+
+def test_module_entry_point_runs_the_cli(
+    sample_docx: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(sys, "argv", ["doc_extract", str(sample_docx)])
+    with pytest.raises(SystemExit) as exit_info:
+        runpy.run_module("doc_extract", run_name="__main__")
+    assert exit_info.value.code == 0
+    assert "A Test Report" in capsys.readouterr().out
+
+
+def test_version_falls_back_when_not_installed(monkeypatch: pytest.MonkeyPatch) -> None:
+    def missing(_name: str) -> str:
+        raise PackageNotFoundError
+
+    monkeypatch.setattr("importlib.metadata.version", missing)
+    try:
+        assert importlib.reload(doc_extract).__version__ == "0.0.0"
+    finally:
+        monkeypatch.undo()
+        importlib.reload(doc_extract)
+
+
+def test_pdf_read_failure_becomes_extraction_error(
+    sample_pdf: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(*_args: object, **_kwargs: object) -> None:
+        raise pdfium.PdfiumError("damaged outline")
+
+    monkeypatch.setattr(pdfium.PdfDocument, "get_toc", broken)
+    with pytest.raises(ExtractionError, match="Could not read"):
+        extract(sample_pdf)
