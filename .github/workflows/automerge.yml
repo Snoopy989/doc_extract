@@ -23,7 +23,7 @@ jobs:
       checks: read
     steps:
       # Checks out the default branch, never the pull request's code.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Merge if every rule is met
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
