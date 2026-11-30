@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.1.1](https://github.com/Snoopy989/doc_extract/compare/v0.1.0...v0.1.1) (2026-11-29)
+
+
+### Bug Fixes
+
+* join typographic hyphen breaks, clean non breaking spaces, stop guessing titles ([#16](https://github.com/Snoopy989/doc_extract/issues/16)) ([11165a1](https://github.com/Snoopy989/doc_extract/commit/11165a19542a19064ac7a1402f00605c79df96ee))
+
+
+### Documentation
+
+* add vision models for hard pages to the enhancements ([#18](https://github.com/Snoopy989/doc_extract/issues/18)) ([52ec132](https://github.com/Snoopy989/doc_extract/commit/52ec132faae0fbc265c2783e0c6496dfa7ba4822))
+* list the embedded content that is not extracted ([#14](https://github.com/Snoopy989/doc_extract/issues/14)) ([b5257b5](https://github.com/Snoopy989/doc_extract/commit/b5257b5cb1a2d28ce62e415f664f634a5a32307e))
+* record what two real books showed ([#17](https://github.com/Snoopy989/doc_extract/issues/17)) ([41e109e](https://github.com/Snoopy989/doc_extract/commit/41e109e3644204a248a9402adda771705400a3a3))
+
 ## 0.1.0 (2026-11-29)
 
 
