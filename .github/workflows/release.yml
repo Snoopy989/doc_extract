@@ -50,6 +50,13 @@ jobs:
           if [ -z "$BRANCH" ]; then echo "No release pull request is open."; exit 0; fi
           SHA=$(gh api "repos/$REPO/branches/$BRANCH" --jq .commit.sha)
 
+          # A pull request opened by the Actions bot has its own CI run held for approval.
+          # A ruleset that requires checks counts only that run, so approve it.
+          for id in $(gh run list --workflow ci.yml --branch "$BRANCH" --event pull_request \
+            --status action_required --json databaseId --jq '.[].databaseId'); do
+            gh api -X POST "repos/$REPO/actions/runs/$id/approve" > /dev/null || echo "Could not approve run $id."
+          done
+
           # Remember the runs that exist, so the wait below cannot latch onto an old run
           # that already finished on this same commit.
           KNOWN=$(gh run list --workflow ci.yml --branch "$BRANCH" --event workflow_dispatch --limit 50 \
@@ -68,6 +75,15 @@ jobs:
           if ! gh run watch "$RUN_ID" --exit-status > /dev/null; then
             echo "CI failed on the release pull request, so it was not merged."
             exit 1
+          fi
+          # Also wait for the pull request's own CI run, which a ruleset may require.
+          PR_RUN=$(gh run list --workflow ci.yml --branch "$BRANCH" --event pull_request --limit 20 \
+            --json databaseId,headSha --jq "[.[] | select(.headSha == \"$SHA\")] | first | .databaseId // empty")
+          if [ -n "$PR_RUN" ]; then
+            if ! timeout 900 gh run watch "$PR_RUN" --exit-status > /dev/null; then
+              echo "The pull request CI run did not pass in time, so it was not merged."
+              exit 1
+            fi
           fi
           SHA="$SHA" BRANCH="$BRANCH" .github/scripts/automerge.sh
 
