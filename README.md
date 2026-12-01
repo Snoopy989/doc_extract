@@ -16,7 +16,35 @@ for block in doc.blocks:
     block.level  # heading level, for headings only
 ```
 
-From a shell: `doc_extract file.pdf` prints the same result as JSON.
+From a shell: `doc_extract file.pdf` prints the same result as JSON, with the quality rating and the extractor version added.
+
+## Quality flags
+
+Every result has a list of issues and a rating, so a person can review only the exceptions across thousands of files.
+
+```python
+doc.quality  # "ok", "warnings" or "needs_review"
+for issue in doc.issues:  # worst first
+    issue.code, issue.severity, issue.detail, issue.pages
+```
+
+The rating is `needs_review` if any issue is an error, `warnings` if any is a warning, otherwise `ok`. There is one issue per code per document, with the page numbers it affects.
+
+| Code | Severity | Meaning |
+| --- | --- | --- |
+| `no_text_at_all` | error | Nothing readable in the whole file (a scan, or an empty file) |
+| `image_only_page` | warning (error for a Word file with no text) | Page is only a picture, so its words were not read |
+| `no_text_page` | warning | Page has drawings but no text |
+| `mostly_empty` | warning | At least half the pages have no text |
+| `garbled_text` | warning | At least 5 percent of the page's characters are unreadable |
+| `blank_page` | info | Page is empty |
+| `has_pictures` | info | Word file has pictures that were not read |
+| `equations_suspected` | info | Page has many maths symbols, equations may be mangled |
+| `table_suspected` | info | Page has rows of numbers, a table may be flattened |
+| `no_outline` | info | Long file with no outline or headings |
+| `junk_title` | info | The title was a file name or program default, so it is not used |
+
+Information issues do not change the rating. They are for counting and for choosing files to re-read later with a better reader. The checks are simple counts, so results are the same every run, and the thresholds are named constants in `quality.py`. The worker should store `f"doc_extract {doc_extract.__version__}"` with each result so old extractions can be found and redone.
 
 Install a release in another project:
 
@@ -31,7 +59,7 @@ pip install "doc_extract @ git+https://github.com/Snoopy989/doc_extract@v0.1.0"
 | `.pdf` | the PDF's own outline (bookmarks), when it has one | yes |
 | `.docx` | the Title and Heading styles | no, Word has no fixed pages |
 
-Not supported: scanned PDFs (no OCR), the old `.doc` format (save it as `.docx`), other file types. A file that cannot be read raises `ExtractionError`. See `ENHANCEMENTS.md` for what may come later.
+Not supported: scanned PDFs (no OCR, they are flagged instead), the old `.doc` format (save it as `.docx`), other file types. A file that cannot be read raises `ExtractionError`. See `ENHANCEMENTS.md` for what may come later.
 
 ## Libraries and licence
 

@@ -9,7 +9,8 @@ from docx import Document
 from docx.table import Table
 from docx.text.paragraph import Paragraph
 
-from .models import Block, ExtractedDocument, ExtractionError
+from . import quality
+from .models import Block, ExtractedDocument, ExtractionError, Issue
 
 _HEADING_STYLE = re.compile(r"^Heading (\d)$")
 
@@ -57,7 +58,49 @@ def extract_docx(path: Path) -> ExtractedDocument:
             if text:
                 blocks.append(Block("table", text))
 
-    title = (doc.core_properties.title or "").strip() or first_heading
+    meta_title = (doc.core_properties.title or "").strip()
+    junk = meta_title if meta_title and quality.is_junk_title(meta_title) else None
+    title = (None if junk else meta_title) or first_heading
+    has_pictures = len(doc.inline_shapes) > 0
     return ExtractedDocument(
-        path=str(path), file_type="docx", title=title, page_count=None, blocks=tuple(blocks)
+        path=str(path),
+        file_type="docx",
+        title=title,
+        page_count=None,
+        blocks=tuple(blocks),
+        issues=_issues(blocks, has_pictures, junk),
     )
+
+
+def _issues(blocks: list[Block], has_pictures: bool, junk_title: str | None) -> tuple[Issue, ...]:
+    issues: list[Issue] = []
+    paragraphs = [b for b in blocks if b.kind == "paragraph"]
+    if not blocks:
+        issues.append(
+            quality.issue(
+                "image_only_page" if has_pictures else "no_text_at_all",
+                "error",
+                "The file has only pictures, so no words were read."
+                if has_pictures
+                else "The file has no readable text.",
+            )
+        )
+    elif has_pictures:
+        issues.append(
+            quality.issue("has_pictures", "info", "The file has pictures that were not read.")
+        )
+    if len(paragraphs) >= quality.HEADINGS_MIN_PARAGRAPHS and not any(
+        b.kind == "heading" for b in blocks
+    ):
+        issues.append(
+            quality.issue(
+                "no_outline", "info", "The file has no headings, so sections are unknown."
+            )
+        )
+    if junk_title:
+        issues.append(
+            quality.issue(
+                "junk_title", "info", f"The title in the file looks like a name: {junk_title}"
+            )
+        )
+    return quality.sort_issues(issues)
