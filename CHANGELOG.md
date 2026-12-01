@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.2.0](https://github.com/Snoopy989/doc_extract/compare/v0.1.1...v0.2.0) (2026-12-01)
+
+
+### Features
+
+* flag extraction problems with issues and a quality rating ([#21](https://github.com/Snoopy989/doc_extract/issues/21)) ([f5311f1](https://github.com/Snoopy989/doc_extract/commit/f5311f15a6b6a381c2f2faac553a892dba4f61d6))
+
+
+### Bug Fixes
+
+* approve the release pull request's own CI run so a ruleset can merge it ([#19](https://github.com/Snoopy989/doc_extract/issues/19)) ([44ef351](https://github.com/Snoopy989/doc_extract/commit/44ef351ce7c0e470e233835abbe6d336cab7aef5))
+
 ## [0.1.1](https://github.com/Snoopy989/doc_extract/compare/v0.1.0...v0.1.1) (2026-11-29)
 
 
