@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.1](https://github.com/Snoopy989/doc_extract/compare/v0.2.0...v0.2.1) (2026-12-01)
+
+
+### Bug Fixes
+
+* approve the release pull request's CI run once it exists ([#22](https://github.com/Snoopy989/doc_extract/issues/22)) ([01fd904](https://github.com/Snoopy989/doc_extract/commit/01fd904ca87a56ad1f86aa885af02c2d0a568c6b))
+
 ## [0.2.0](https://github.com/Snoopy989/doc_extract/compare/v0.1.1...v0.2.0) (2026-12-01)
 
 
