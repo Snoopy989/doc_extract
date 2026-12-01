@@ -50,13 +50,6 @@ jobs:
           if [ -z "$BRANCH" ]; then echo "No release pull request is open."; exit 0; fi
           SHA=$(gh api "repos/$REPO/branches/$BRANCH" --jq .commit.sha)
 
-          # A pull request opened by the Actions bot has its own CI run held for approval.
-          # A ruleset that requires checks counts only that run, so approve it.
-          for id in $(gh run list --workflow ci.yml --branch "$BRANCH" --event pull_request \
-            --status action_required --json databaseId --jq '.[].databaseId'); do
-            gh api -X POST "repos/$REPO/actions/runs/$id/approve" > /dev/null || echo "Could not approve run $id."
-          done
-
           # Remember the runs that exist, so the wait below cannot latch onto an old run
           # that already finished on this same commit.
           KNOWN=$(gh run list --workflow ci.yml --branch "$BRANCH" --event workflow_dispatch --limit 50 \
@@ -77,8 +70,22 @@ jobs:
             exit 1
           fi
           # Also wait for the pull request's own CI run, which a ruleset may require.
-          PR_RUN=$(gh run list --workflow ci.yml --branch "$BRANCH" --event pull_request --limit 20 \
-            --json databaseId,headSha --jq "[.[] | select(.headSha == \"$SHA\")] | first | .databaseId // empty")
+          # A pull request opened by the Actions bot has its own CI run held for approval, and
+          # a ruleset that requires checks counts only that run. It can appear a little after
+          # the dispatched run, so look for it for up to a minute, approve it, then wait for it.
+          PR_RUN=""
+          for _ in $(seq 1 12); do
+            PR_RUN=$(gh run list --workflow ci.yml --branch "$BRANCH" --event pull_request --limit 20 \
+              --json databaseId,headSha --jq "[.[] | select(.headSha == \"$SHA\")] | first | .databaseId // empty")
+            [ -n "$PR_RUN" ] && break
+            sleep 5
+          done
+          if [ -n "$PR_RUN" ]; then
+            STATE=$(gh run view "$PR_RUN" --json conclusion --jq .conclusion)
+            if [ "$STATE" = "action_required" ]; then
+              gh api -X POST "repos/$REPO/actions/runs/$PR_RUN/approve" > /dev/null || echo "Could not approve run $PR_RUN."
+            fi
+          fi
           if [ -n "$PR_RUN" ]; then
             if ! timeout 900 gh run watch "$PR_RUN" --exit-status > /dev/null; then
               echo "The pull request CI run did not pass in time, so it was not merged."
