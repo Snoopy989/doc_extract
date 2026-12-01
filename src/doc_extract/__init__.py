@@ -5,7 +5,7 @@ from __future__ import annotations
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
-from .models import Block, ExtractedDocument, ExtractionError, UnsupportedFileType
+from .models import Block, ExtractedDocument, ExtractionError, Issue, UnsupportedFileType
 from .pdf import extract_pdf
 from .word import extract_docx
 
@@ -18,6 +18,7 @@ __all__ = [
     "Block",
     "ExtractedDocument",
     "ExtractionError",
+    "Issue",
     "UnsupportedFileType",
     "__version__",
     "extract",

@@ -151,3 +151,142 @@ def test_pdf_read_failure_becomes_extraction_error(
     monkeypatch.setattr(pdfium.PdfDocument, "get_toc", broken)
     with pytest.raises(ExtractionError, match="Could not read"):
         extract(sample_pdf)
+
+
+# ---- quality flags -------------------------------------------------------------------------
+
+
+def _codes(doc: doc_extract.ExtractedDocument) -> dict[str, tuple[int, ...]]:
+    return {i.code: i.pages for i in doc.issues}
+
+
+def _make_pdf(path: Path, pages: list[str], title: str = "T") -> Path:
+    """pages items: 'text:...', 'image', 'drawing' or 'blank'."""
+    from PIL import Image
+    from reportlab.pdfgen import canvas
+
+    c = canvas.Canvas(str(path))
+    c.setTitle(title)
+    for spec in pages:
+        if spec.startswith("text:"):
+            y = 750
+            for line in spec[5:].split("\n"):
+                c.drawString(72, y, line)
+                y -= 14
+        elif spec == "image":
+            c.drawInlineImage(Image.new("RGB", (20, 20), "white"), 72, 600, 100, 100)
+        elif spec == "drawing":
+            c.rect(72, 600, 100, 100, fill=1)
+        c.showPage()
+    c.save()
+    return path
+
+
+def test_clean_pdf_has_no_issues(tmp_path: Path) -> None:
+    doc = extract(_make_pdf(tmp_path / "ok.pdf", ["text:Hello world, this is fine."]))
+    assert doc.issues == ()
+    assert doc.quality == "ok"
+
+
+def test_blank_and_image_only_pages_are_told_apart(sample_pdf: Path, tmp_path: Path) -> None:
+    doc = extract(sample_pdf)  # page 3 is blank
+    assert _codes(doc)["blank_page"] == (3,)
+    assert doc.quality == "ok"
+
+    pages = ["text:Real words here.", "image", "drawing", "blank", "image"]
+    doc = extract(_make_pdf(tmp_path / "mixed.pdf", pages))
+    codes = _codes(doc)
+    assert codes["image_only_page"] == (2, 5)
+    assert codes["no_text_page"] == (3,)
+    assert codes["blank_page"] == (4,)
+    assert codes["mostly_empty"] == (2, 3, 4, 5)
+    assert doc.quality == "warnings"
+    assert [i.severity for i in doc.issues] == sorted(
+        (i.severity for i in doc.issues),
+        key={"error": 0, "warning": 1, "info": 2}.get,  # type: ignore[arg-type]
+    )
+
+
+def test_pdf_with_no_text_needs_review(tmp_path: Path) -> None:
+    doc = extract(_make_pdf(tmp_path / "scan.pdf", ["image", "image"]))
+    assert doc.issues[0].code == "no_text_at_all"
+    assert doc.quality == "needs_review"
+
+
+def test_garbled_equation_and_table_pages(tmp_path: Path) -> None:
+    maths = "text:" + " ".join("∑∈≤" for _ in range(8)) + " the sum"
+    table = "text:" + "\n".join(f"Row {n}  10  20  30" for n in range(6))
+    doc = extract(_make_pdf(tmp_path / "hard.pdf", [maths, table, "text:Plain words."]))
+    codes = _codes(doc)
+    assert codes["equations_suspected"] == (1,)
+    assert codes["table_suspected"] == (2,)
+
+
+def test_long_pdf_without_outline_and_junk_title(tmp_path: Path) -> None:
+    path = _make_pdf(
+        tmp_path / "long.pdf",
+        [f"text:Page {n} has words." for n in range(12)],
+        "Microsoft Word - x.docx",
+    )
+    doc = extract(path)
+    assert "no_outline" in _codes(doc)
+    assert "junk_title" in _codes(doc)
+    assert doc.title is None
+
+
+def test_docx_issues(tmp_path: Path) -> None:
+    from docx import Document
+
+    empty = tmp_path / "empty.docx"
+    Document().save(str(empty))
+    assert extract(empty).issues[0].code == "no_text_at_all"
+
+    from PIL import Image
+
+    pic = tmp_path / "pic.docx"
+    Image.new("RGB", (10, 10), "white").save(tmp_path / "p.png")
+    d = Document()
+    d.add_picture(str(tmp_path / "p.png"))
+    d.save(str(pic))
+    assert extract(pic).issues[0].code == "image_only_page"
+    assert extract(pic).quality == "needs_review"
+
+    mixed = tmp_path / "mixed.docx"
+    d = Document()
+    d.core_properties.title = "report.docx"
+    for n in range(55):
+        d.add_paragraph(f"Paragraph {n}.")
+    d.add_picture(str(tmp_path / "p.png"))
+    d.save(str(mixed))
+    doc = extract(mixed)
+    assert {"has_pictures", "no_outline", "junk_title"} <= set(_codes(doc))
+    assert doc.quality == "ok"
+
+
+def test_to_dict_includes_quality_and_issues(tmp_path: Path) -> None:
+    data = extract(_make_pdf(tmp_path / "s.pdf", ["image"])).to_dict()
+    assert data["quality"] == "needs_review"
+    assert data["issues"][0]["code"] == "no_text_at_all"
+    assert data["issues"][0]["pages"] == ()
+
+
+def test_cli_reports_the_extractor_version(
+    sample_docx: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert main([str(sample_docx)]) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data["extractor"].startswith("doc_extract ")
+    assert data["quality"] == "ok"
+
+
+def test_garbled_text_detection(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    from doc_extract import quality
+
+    assert quality.is_garbled("\ufffd" * 10 + " some readable words after")
+    assert quality.is_garbled("(cid:12)(cid:40)(cid:7) " * 3)
+    assert not quality.is_garbled("A normal sentence with plenty of readable words in it.")
+    assert not quality.is_garbled("\ufffd\ufffd")  # too short to judge
+    # The reader records the page when the check fires.
+    monkeypatch.setattr(quality, "is_garbled", lambda _text: True)
+    doc = extract(_make_pdf(tmp_path / "g.pdf", ["text:Some text.", "text:More text."]))
+    assert _codes(doc)["garbled_text"] == (1, 2)
