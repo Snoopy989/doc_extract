@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "doc_extract"
-version = "0.1.1"
+version = "0.2.0"
 description = "Extracts text, headings and page numbers from PDF and Word files, for RAG ingestion."
 readme = "README.md"
 license = { file = "LICENSE" }
