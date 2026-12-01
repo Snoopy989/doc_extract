@@ -87,8 +87,18 @@ jobs:
             fi
           fi
           if [ -n "$PR_RUN" ]; then
-            if ! timeout 900 gh run watch "$PR_RUN" --exit-status > /dev/null; then
-              echo "The pull request CI run did not pass in time, so it was not merged."
+            # Poll the run's state instead of using gh run watch, so a watch error cannot stop the merge.
+            RESULT=""
+            for _ in $(seq 1 90); do
+              OUT=$(gh run view "$PR_RUN" --json status,conclusion --jq '"\(.status) \(.conclusion)"' || true)
+              if [ "${OUT%% *}" = "completed" ] && [ "${OUT#* }" != "action_required" ]; then
+                RESULT="${OUT#* }"
+                break
+              fi
+              sleep 10
+            done
+            if [ "$RESULT" != "success" ]; then
+              echo "The pull request CI run did not pass in time (state: ${OUT:-unknown}), so it was not merged."
               exit 1
             fi
           fi
