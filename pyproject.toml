@@ -15,7 +15,7 @@ dependencies = [
   # proposes each bump and the tests decide. Docling itself leaves PyTorch unpinned, so it is
   # named here. On Linux the PyPI wheel is the CUDA build. For a CPU only image, install a CPU
   # build of the same version first.
-  "docling==2.156.0",
+  "docling[easyocr]==2.156.0",
   "torch==2.15.0",
 ]
 

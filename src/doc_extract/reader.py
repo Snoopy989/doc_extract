@@ -8,7 +8,13 @@ from pathlib import Path
 from typing import Any
 
 from .device import GpuProbe, check_device, probe_cuda
-from .models import ExtractionError, ExtractionResult, PageGrades, UnsupportedFileType
+from .ladder import Grader, Rung, page_score, run_ladder
+from .models import (
+    ExtractionError,
+    ExtractionResult,
+    PageGrades,
+    UnsupportedFileType,
+)
 from .settings import Settings
 
 #: Docling input format names by file extension. Excel and web pages are not read yet.
@@ -27,20 +33,21 @@ FILE_TYPES: dict[str, str] = {
 
 OLD_FORMATS = {".doc": ".docx", ".ppt": ".pptx"}
 
-#: Builds a Docling converter from the settings and the device that was checked.
-ConverterFactory = Callable[[Settings, str], Any]
-#: Downloads Docling's models into a folder.
-ModelFetcher = Callable[[Path], None]
+#: Builds a Docling converter from the settings, the device that was checked and, for a retry,
+#: the rung of the ladder to apply.
+ConverterFactory = Callable[[Settings, str, Rung | None], Any]
+#: Downloads Docling's models into a folder. The flag asks for the EasyOCR models too.
+ModelFetcher = Callable[[Path, bool], None]
 
 #: Written into the model cache folder when the models are complete, with the Docling version.
 MODELS_MARKER = ".doc_extract_models"
 
 
-def fetch_models(folder: Path) -> None:
+def fetch_models(folder: Path, with_easyocr: bool = False) -> None:
     """Downloads the models Docling needs for PDF and image files into the folder."""
     from docling.utils.model_downloader import download_models
 
-    download_models(output_dir=folder)
+    download_models(output_dir=folder, with_easyocr=with_easyocr)
 
 
 def ensure_models(settings: Settings, file_type: str, fetcher: ModelFetcher) -> None:
@@ -54,12 +61,13 @@ def ensure_models(settings: Settings, file_type: str, fetcher: ModelFetcher) -> 
     if folder is None or file_type not in ("pdf", "image"):
         return
     marker = folder / MODELS_MARKER
-    version = _docling_version()
+    easyocr = settings.do_ocr and any(r.ocr_engine == "easyocr" for r in settings.ladder)
+    version = _docling_version() + ("+easyocr" if easyocr else "")
     if marker.is_file() and marker.read_text(encoding="utf-8").strip() == version:
         return
     try:
         folder.mkdir(parents=True, exist_ok=True)
-        fetcher(folder)
+        fetcher(folder, easyocr)
         marker.write_text(version + "\n", encoding="utf-8")
     except Exception as exc:
         raise ExtractionError(
@@ -68,11 +76,20 @@ def ensure_models(settings: Settings, file_type: str, fetcher: ModelFetcher) -> 
         ) from exc
 
 
-def build_converter(settings: Settings, device: str) -> Any:
-    """The real Docling converter. Imported here, so importing doc_extract stays fast."""
+def build_converter(settings: Settings, device: str, rung: Rung | None = None) -> Any:
+    """The real Docling converter, with a rung of the ladder applied for a retry.
+
+    Imported here, so importing doc_extract stays fast.
+    """
     from docling.datamodel.accelerator_options import AcceleratorDevice, AcceleratorOptions
     from docling.datamodel.base_models import InputFormat
-    from docling.datamodel.pipeline_options import PdfPipelineOptions
+    from docling.datamodel.pipeline_options import (
+        EasyOcrOptions,
+        OcrAutoOptions,
+        OcrMode,
+        PdfPipelineOptions,
+        RapidOcrOptions,
+    )
     from docling.document_converter import DocumentConverter, ImageFormatOption, PdfFormatOption
 
     options = PdfPipelineOptions(
@@ -85,6 +102,15 @@ def build_converter(settings: Settings, device: str) -> Any:
     )
     if settings.model_cache is not None:
         options.artifacts_path = settings.model_cache
+    if rung is not None:
+        engines = {"auto": OcrAutoOptions, "rapidocr": RapidOcrOptions, "easyocr": EasyOcrOptions}
+        extra: dict[str, Any] = {}
+        if rung.force_ocr:
+            extra["mode"] = OcrMode.FULL_PAGE
+        if rung.ocr_scale is not None:
+            extra["scale"] = rung.ocr_scale
+        options.do_ocr = True
+        options.ocr_options = engines[rung.ocr_engine](**extra)
     return DocumentConverter(
         allowed_formats=[InputFormat.PDF, InputFormat.DOCX, InputFormat.PPTX, InputFormat.IMAGE],
         format_options={
@@ -122,6 +148,41 @@ def _page_grades(confidence: Any) -> tuple[PageGrades, ...]:
     )
 
 
+def _rerunner(
+    path: Path,
+    settings: Settings,
+    device: str,
+    factory: ConverterFactory,
+    problems: dict[tuple[str, int], tuple[str, ...]],
+) -> Callable[[Rung, int], tuple[PageGrades, Any]]:
+    """Reads one page again with a rung. One converter is built per rung and reused.
+
+    A retry that Docling reports as failed raises, so it is recorded as a failed attempt. The
+    problems of a partial success are kept in `problems`, keyed by rung and page.
+    """
+    converters: dict[str, Any] = {}
+
+    def rerun(rung: Rung, page: int) -> tuple[PageGrades, Any]:
+        if rung.name not in converters:
+            converters[rung.name] = factory(settings, device, rung)
+        converted = converters[rung.name].convert(path, page_range=(page, page))
+        status = str(getattr(converted.status, "value", converted.status)).lower()
+        found = tuple(str(e) for e in converted.errors)
+        if status not in ("success", "partial_success"):
+            raise ExtractionError(
+                f"Docling could not read page {page} ({'; '.join(found) or status})."
+            )
+        if found:
+            problems[(rung.name, page)] = found
+        grades = _page_grades(getattr(converted, "confidence", None))
+        match = [g for g in grades if g.page == page] or list(grades)
+        if not match:
+            raise ExtractionError(f"Docling gave no grades for page {page}.")
+        return match[0], converted.document
+
+    return rerun
+
+
 def _docling_version() -> str:
     from importlib.metadata import PackageNotFoundError, version
 
@@ -138,6 +199,7 @@ def extract(
     gpu_probe: Callable[[], GpuProbe] | None = None,
     converter_factory: ConverterFactory = build_converter,
     model_fetcher: ModelFetcher = fetch_models,
+    grader: Grader = page_score,
 ) -> ExtractionResult:
     """Reads a PDF, Word, PowerPoint or image file with Docling.
 
@@ -164,7 +226,7 @@ def extract(
     device = check_device(use.device, gpu_probe or probe_cuda)
     ensure_models(use, file_type, model_fetcher)
     try:
-        converter = converter_factory(use, device)
+        converter = converter_factory(use, device, None)
         converted = converter.convert(p)
     except ExtractionError:
         raise
@@ -176,13 +238,34 @@ def extract(
         reasons = "; ".join(str(e) for e in converted.errors) or status
         raise ExtractionError(f"{p.name}: Docling could not read this file ({reasons}).")
 
+    pages = _page_grades(getattr(converted, "confidence", None))
+    warnings = [str(e) for e in converted.errors]
+    replacements: dict[int, Any] = {}
+    if pages:
+        problems: dict[tuple[str, int], tuple[str, ...]] = {}
+        # With OCR off or an empty ladder no retry happens, but poor pages are still flagged.
+        rungs = use.ladder if use.do_ocr else ()
+        pages, replacements = run_ladder(
+            pages,
+            rungs,
+            use.poor_threshold,
+            _rerunner(p, use, device, converter_factory, problems),
+            grader,
+        )
+        for g in pages:
+            if g.kept_rung and (g.kept_rung, g.page) in problems:
+                warnings.extend(
+                    f"page {g.page} ({g.kept_rung}): {m}" for m in problems[(g.kept_rung, g.page)]
+                )
+
     return ExtractionResult(
         path=str(p),
         file_type=file_type,
         document=converted.document,
-        pages=_page_grades(getattr(converted, "confidence", None)),
+        pages=pages,
+        replacements=replacements,
         status=status,
-        warnings=tuple(str(e) for e in converted.errors),
+        warnings=tuple(warnings),
         record={
             "extractor": f"doc_extract {__version__}",
             "docling": _docling_version(),

@@ -43,15 +43,28 @@ If the setting is `gpu` and no NVIDIA GPU is found, `extract` raises `DeviceErro
 | `DOC_EXTRACT_THREADS` | `num_threads` | 4 |
 | `DOC_EXTRACT_OCR` | `do_ocr` | true |
 | `DOC_EXTRACT_TABLES` | `do_table_structure` | true |
+| `DOC_EXTRACT_POOR_THRESHOLD` | `poor_threshold` | 0.5 (a placeholder, not tuned yet) |
+| `DOC_EXTRACT_LADDER` | `ladder` | forced OCR, high resolution OCR, EasyOCR |
 
 On the command line, `--device` and `--model-cache` replace the environment values.
 
 Models are never stored in this repository. With a model cache folder set, `extract` downloads the models into it the first time a PDF or image is read (Docling does not download into a folder it is given, so doc_extract does it first), and reuses them after. A marker file in the folder records the Docling version, and a new version downloads again. Word and PowerPoint files never trigger a download. In a container, mount that folder as a volume so the models survive restarts and image updates. Changing a model is a settings change.
 
+## The retry ladder
+
+Docling grades every PDF and image page. A page whose score (the mean of its layout, OCR, parse and table scores that exist) is under the threshold is read again with stronger OCR settings, one rung at a time, and the climb stops at the first rung that gets the page over the threshold. The default rungs are `forced_ocr` (OCR the whole page), `high_resolution` (RapidOCR at scale 4.0) and `easyocr` (the EasyOCR engine). Only the poor page is read again, with Docling's page range.
+
+- Every try is recorded on the page in `attempts`: the rung, its settings, the scores, whether it was kept, and the error if the rung failed. A failing rung does not stop the next one.
+- The best scoring try is kept. A tie keeps the earlier try. `kept_attempt` and `kept_rung` say which one won.
+- A page still under the threshold after the last rung is `flagged`, and `result.flagged_pages` lists them. The page stays in the result.
+- `result.document` holds the first read of every page. When a later rung won, that page's single page Docling document is in `result.replacements[page]`. The pieces are not merged into one document, so the worker takes each replaced page from there. `to_dict(include_document=True)` and `--full` add them as `replacement_documents`, keyed by page. The problems of a partial success on a kept retry are added to `result.warnings` with the page and rung, and a retry Docling reports as failed is recorded as a failed attempt.
+- Set `DOC_EXTRACT_LADDER` to a JSON list such as `[{"name": "forced_ocr", "force_ocr": true}, {"name": "big", "ocr_scale": 4.0, "ocr_engine": "rapidocr"}]`. Engines are `auto`, `rapidocr` and `easyocr`. A rung with `ocr_scale` must name `rapidocr` or `easyocr`, because Docling's auto engine ignores the scale. An empty list `[]` turns retrying off, but poor pages are still flagged. With `DOC_EXTRACT_OCR` false nothing is retried either, and Word and PowerPoint files have no grades to retry on.
+- The EasyOCR models are fetched into the model cache only when the ladder uses them.
+
 ## What a result holds
 
 1. **The document.** Docling's structured document, with tables, headings, reading order and page numbers. Use `result.to_dict(include_document=True)` for plain data.
-2. **Page grades.** For each PDF and image page: the layout, OCR, parse and table scores (None when Docling gave none), and Docling's mean and low grades (poor, fair, good, excellent). Word and PowerPoint files are not graded by Docling, so `result.pages` is empty and `result.graded` is False.
+2. **Page grades.** For each PDF and image page: the layout, OCR, parse and table scores (None when Docling gave none), and Docling's mean and low grades (poor, fair, good, excellent), plus the page score, the flag and the attempts from the retry ladder below. Word and PowerPoint files are not graded by Docling, so `result.pages` is empty and `result.graded` is False.
 3. **Status and warnings.** `partial_success` means Docling read the file but reported problems, which are in `result.warnings`. A file Docling cannot read at all raises `ExtractionError`.
 4. **The record.** `result.record` names the extractor (`doc_extract` and its version), the Docling version, the device and every setting used. The worker should store it with each result, so old extractions can be found and redone.
 

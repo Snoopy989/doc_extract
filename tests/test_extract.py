@@ -16,6 +16,7 @@ from doc_extract import (
     extract,
 )
 from doc_extract.device import GpuProbe, check_device, probe_cuda
+from doc_extract.ladder import Rung
 from doc_extract.reader import MODELS_MARKER, build_converter, ensure_models
 
 CPU = Settings(device="cpu")
@@ -44,11 +45,11 @@ def fake_converter(
 ) -> Any:
     """A stand in for Docling's converter. It returns what the real one would."""
 
-    def factory(settings: Settings, device: str) -> Any:
+    def factory(settings: Settings, device: str, rung: Rung | None = None) -> Any:
         if seen is not None:
             seen.append((settings, device))
 
-        def convert(path: Path) -> Any:
+        def convert(path: Path, page_range: tuple[int, int] | None = None) -> Any:
             return SimpleNamespace(
                 status=SimpleNamespace(value=status),
                 errors=list(errors),
@@ -193,8 +194,8 @@ def test_a_failed_read_becomes_extraction_error(sample_pdf: Path) -> None:
 
 
 def test_a_crash_inside_docling_becomes_extraction_error(sample_pdf: Path) -> None:
-    def factory(settings: Settings, device: str) -> Any:
-        def convert(path: Path) -> Any:
+    def factory(settings: Settings, device: str, rung: Rung | None = None) -> Any:
+        def convert(path: Path, page_range: tuple[int, int] | None = None) -> Any:
             raise RuntimeError("model missing")
 
         return SimpleNamespace(convert=convert)
@@ -204,8 +205,8 @@ def test_a_crash_inside_docling_becomes_extraction_error(sample_pdf: Path) -> No
 
 
 def test_our_own_errors_pass_through(sample_pdf: Path) -> None:
-    def factory(settings: Settings, device: str) -> Any:
-        def convert(path: Path) -> Any:
+    def factory(settings: Settings, device: str, rung: Rung | None = None) -> Any:
+        def convert(path: Path, page_range: tuple[int, int] | None = None) -> Any:
             raise ExtractionError("already worded")
 
         return SimpleNamespace(convert=convert)
@@ -323,22 +324,47 @@ def test_an_empty_cache_is_filled_once_for_a_pdf(sample_pdf: Path, tmp_path: Pat
     settings = Settings(device="cpu", model_cache=cache)
     for _ in range(2):
         extract(
-            sample_pdf, settings, converter_factory=fake_converter(), model_fetcher=fetched.append
+            sample_pdf,
+            settings,
+            converter_factory=fake_converter(),
+            model_fetcher=lambda folder, easy: fetched.append(folder),
         )
     assert fetched == [cache]  # the second run reuses it
     assert (cache / MODELS_MARKER).is_file()
 
 
+def test_easyocr_models_are_fetched_only_when_the_ladder_needs_them(
+    sample_pdf: Path, tmp_path: Path
+) -> None:
+    asked: list[bool] = []
+
+    def fetch(folder: Path, easy: bool) -> None:
+        asked.append(easy)
+
+    cases = [
+        (Settings(device="cpu", model_cache=tmp_path / "a"), True),
+        (Settings(device="cpu", model_cache=tmp_path / "b", ladder=()), False),
+        (Settings(device="cpu", model_cache=tmp_path / "c", do_ocr=False), False),
+    ]
+    for settings, _ in cases:
+        extract(sample_pdf, settings, converter_factory=fake_converter(), model_fetcher=fetch)
+    assert asked == [want for _, want in cases]
+
+
 def test_a_new_docling_version_fetches_again(tmp_path: Path) -> None:
     (tmp_path / MODELS_MARKER).write_text("0.0.1\n")
     fetched: list[Path] = []
-    ensure_models(Settings(device="cpu", model_cache=tmp_path), "pdf", fetched.append)
+    ensure_models(
+        Settings(device="cpu", model_cache=tmp_path),
+        "pdf",
+        lambda folder, easy: fetched.append(folder),
+    )
     assert fetched == [tmp_path]
 
 
 @pytest.mark.parametrize("file_type", ["docx", "pptx"])
 def test_word_and_powerpoint_never_download_models(file_type: str, tmp_path: Path) -> None:
-    def boom(folder: Path) -> None:
+    def boom(folder: Path, easyocr: bool) -> None:
         raise AssertionError("no download for this type")
 
     ensure_models(Settings(device="cpu", model_cache=tmp_path), file_type, boom)
@@ -346,14 +372,14 @@ def test_word_and_powerpoint_never_download_models(file_type: str, tmp_path: Pat
 
 
 def test_no_cache_setting_means_no_fetch() -> None:
-    def boom(folder: Path) -> None:
+    def boom(folder: Path, easyocr: bool) -> None:
         raise AssertionError("no cache folder was set")
 
     ensure_models(Settings(device="cpu"), "pdf", boom)
 
 
 def test_a_failed_download_says_where_and_why(sample_pdf: Path, tmp_path: Path) -> None:
-    def fail(folder: Path) -> None:
+    def fail(folder: Path, easyocr: bool) -> None:
         raise OSError("no route to host")
 
     with pytest.raises(ExtractionError, match="no route to host"):
@@ -367,7 +393,7 @@ def test_a_failed_download_says_where_and_why(sample_pdf: Path, tmp_path: Path) 
 
 
 def test_a_converter_that_cannot_be_built_is_an_extraction_error(sample_pdf: Path) -> None:
-    def factory(settings: Settings, device: str) -> Any:
+    def factory(settings: Settings, device: str, rung: Rung | None = None) -> Any:
         raise ImportError("a part is missing")
 
     with pytest.raises(ExtractionError, match="a part is missing"):
