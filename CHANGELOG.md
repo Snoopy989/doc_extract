@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.3.0](https://github.com/Snoopy989/doc_extract/compare/v0.2.2...v0.3.0) (2026-12-06)
+
+
+### ⚠ BREAKING CHANGES
+
+* the old extractor, its Block and Issue types and its quality rating are removed. extract now returns an ExtractionResult with Docling's structured document and per page grades.
+
+### Features
+
+* use Docling as the only extractor, with a GPU or CPU device setting ([#31](https://github.com/Snoopy989/doc_extract/issues/31)) ([319de4c](https://github.com/Snoopy989/doc_extract/commit/319de4c5010a6b6a6869f4f15a0ac8b3718dd38c)), closes [#28](https://github.com/Snoopy989/doc_extract/issues/28)
+
 ## [0.2.2](https://github.com/Snoopy989/doc_extract/compare/v0.2.1...v0.2.2) (2026-12-06)
 
 
