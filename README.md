@@ -1,69 +1,86 @@
 # doc_extract
 
-Reads PDF and Word (.docx) files and returns their text in reading order, with headings and page numbers. It is the extraction step for the RAG worker, and it has no database, embeddings or chunking.
+Reads PDF, Word, PowerPoint and image files with [Docling](https://github.com/docling-project/docling) and returns Docling's own structured document, with Docling's confidence grades for each page. Docling is the only extractor, so every file is read the same way and a bad result has one behavior to trace. It is the extraction step for the RAG worker. It has no database, embeddings or chunking.
 
 ## Use
 
 ```python
-from doc_extract import extract
+from doc_extract import Settings, extract
 
-doc = extract("books/Title_v2.pdf")
-doc.title, doc.page_count
-for block in doc.blocks:
-    block.kind  # "heading", "paragraph" or "table"
-    block.text
-    block.page  # starts at 1 for PDFs, None for Word files
-    block.level  # heading level, for headings only
+result = extract("books/Title_v2.pdf")  # settings come from the environment
+result.document  # the Docling document: headings, tables, reading order, page numbers
+result.markdown()  # the same, as Markdown, for a quick look
+result.pages  # one PageGrades per page (PDF and image files only)
+result.status  # "success" or "partial_success"
+result.record  # extractor and Docling versions, device and settings used
 ```
 
-From a shell: `doc_extract file.pdf` prints the same result as JSON, with the quality rating and the extractor version added.
-
-## Quality flags
-
-Every result has a list of issues and a rating, so a person can review only the exceptions across thousands of files.
+Pass settings directly when you want to override the environment:
 
 ```python
-doc.quality  # "ok", "warnings" or "needs_review"
-for issue in doc.issues:  # worst first
-    issue.code, issue.severity, issue.detail, issue.pages
+result = extract("scan.pdf", Settings(device="cpu", model_cache="/models"))
 ```
 
-The rating is `needs_review` if any issue is an error, `warnings` if any is a warning, otherwise `ok`. There is one issue per code per document, with the page numbers it affects.
+From a shell: `doc_extract file.pdf` prints a short summary as JSON. Add `--full` for the whole Docling document, or `--markdown` for Markdown.
 
-| Code | Severity | Meaning |
+## Device: GPU or CPU
+
+The device is a setting. The default is `gpu`, and the target is NVIDIA on every platform.
+
+| Setting | Meaning |
+| --- | --- |
+| `device="gpu"` or `DOC_EXTRACT_DEVICE=gpu` | Use the NVIDIA GPU. This is the default. |
+| `device="cpu"` or `DOC_EXTRACT_DEVICE=cpu` | Use the CPU. It runs only when set on purpose. |
+
+If the setting is `gpu` and no NVIDIA GPU is found, `extract` raises `DeviceError` and does not read the file. The error says what was asked for and what was found (`error.asked`, `error.found`). It never falls back to the CPU by itself, so a broken GPU setup shows up at once and not as slow, unexplained runs.
+
+## Settings
+
+| Environment variable | Setting | Default |
 | --- | --- | --- |
-| `no_text_at_all` | error | Nothing readable in the whole file (a scan, or an empty file) |
-| `image_only_page` | warning (error for a Word file with no text) | Page is only a picture, so its words were not read |
-| `no_text_page` | warning | Page has drawings but no text |
-| `mostly_empty` | warning | At least half the pages have no text |
-| `garbled_text` | warning | At least 5 percent of the page's characters are unreadable |
-| `blank_page` | info | Page is empty |
-| `has_pictures` | info | Word file has pictures that were not read |
-| `equations_suspected` | info | Page has many maths symbols, equations may be mangled |
-| `table_suspected` | info | Page has rows of numbers, a table may be flattened |
-| `no_outline` | info | Long file with no outline or headings |
-| `junk_title` | info | The title was a file name or program default, so it is not used |
+| `DOC_EXTRACT_DEVICE` | `device` | `gpu` |
+| `DOC_EXTRACT_MODEL_CACHE` | `model_cache` | Docling's own folder |
+| `DOC_EXTRACT_THREADS` | `num_threads` | 4 |
+| `DOC_EXTRACT_OCR` | `do_ocr` | true |
+| `DOC_EXTRACT_TABLES` | `do_table_structure` | true |
 
-Information issues do not change the rating. They are for counting and for choosing files to re-read later with a better reader. The checks are simple counts, so results are the same every run, and the thresholds are named constants in `quality.py`. The worker should store `f"doc_extract {doc_extract.__version__}"` with each result so old extractions can be found and redone.
+On the command line, `--device` and `--model-cache` replace the environment values.
 
-Install a release in another project:
+Models are never stored in this repository. With a model cache folder set, `extract` downloads the models into it the first time a PDF or image is read (Docling does not download into a folder it is given, so doc_extract does it first), and reuses them after. A marker file in the folder records the Docling version, and a new version downloads again. Word and PowerPoint files never trigger a download. In a container, mount that folder as a volume so the models survive restarts and image updates. Changing a model is a settings change.
 
-```
-pip install "doc_extract @ git+https://github.com/Snoopy989/doc_extract@v0.1.0"
-```
+## What a result holds
+
+1. **The document.** Docling's structured document, with tables, headings, reading order and page numbers. Use `result.to_dict(include_document=True)` for plain data.
+2. **Page grades.** For each PDF and image page: the layout, OCR, parse and table scores (None when Docling gave none), and Docling's mean and low grades (poor, fair, good, excellent). Word and PowerPoint files are not graded by Docling, so `result.pages` is empty and `result.graded` is False.
+3. **Status and warnings.** `partial_success` means Docling read the file but reported problems, which are in `result.warnings`. A file Docling cannot read at all raises `ExtractionError`.
+4. **The record.** `result.record` names the extractor (`doc_extract` and its version), the Docling version, the device and every setting used. The worker should store it with each result, so old extractions can be found and redone.
 
 ## What it reads
 
-| Type | Headings from | Pages |
-| --- | --- | --- |
-| `.pdf` | the PDF's own outline (bookmarks), when it has one | yes |
-| `.docx` | the Title and Heading styles | no, Word has no fixed pages |
+| Type | Extensions |
+| --- | --- |
+| PDF | `.pdf` |
+| Word | `.docx` |
+| PowerPoint | `.pptx` |
+| Images | `.png`, `.jpg`, `.jpeg`, `.tif`, `.tiff`, `.bmp`, `.webp` |
 
-Not supported: scanned PDFs (no OCR, they are flagged instead), the old `.doc` format (save it as `.docx`), other file types. A file that cannot be read raises `ExtractionError`. See `ENHANCEMENTS.md` for what may come later.
+Not supported: the old `.doc` and `.ppt` formats (save them as `.docx` and `.pptx`), Excel, and web pages. A web page reader is planned in a separate issue.
+
+## Breaking change
+
+This version replaces the earlier extractor completely. The old `Block`, `Issue` and quality rating are gone, and `extract` now returns an `ExtractionResult`. Anything that read `doc.blocks` or `doc.quality` has to move to the Docling document and the page grades.
+
+## Install
+
+```
+pip install "doc_extract @ git+https://github.com/Snoopy989/doc_extract@<release tag>"
+```
+
+Docling pulls in PyTorch, so the install is large. The versions of Docling (2.156.0) and PyTorch (2.15.0) are pinned, and Dependabot proposes each bump. On Linux the PyPI PyTorch wheel is the CUDA build. For a CPU only image, install a CPU build of the same version first.
 
 ## Libraries and licence
 
-The code is MIT licensed (see `LICENSE`). It uses pypdfium2 (Apache 2.0 or BSD) and python-docx (MIT). PyMuPDF was dropped on purpose because of its AGPL licence. See `ENHANCEMENTS.md`.
+The code is MIT licensed (see `LICENSE`). It uses Docling (MIT). Check the licence of each model before using it in a product, since models can have their own terms. See `ENHANCEMENTS.md`.
 
 ## Develop
 
@@ -73,6 +90,6 @@ pip install -e ".[dev]"
 ruff check . && ruff format --check . && mypy && pytest
 ```
 
-Tests build their own PDF and Word files. This repo is public, so never commit real documents.
+Tests build their own Word, PowerPoint and image files, and they run on a plain CPU machine with no network. Word and PowerPoint files are read by the real Docling, since that needs no models. PDF and image reading is replaced by a stand in, because a real read downloads models. Check those two by hand on a machine with the models (see the pull request that added them). This repo is public, so never commit real documents.
 
-Commits follow the conventional commit style (`feat:`, `fix:`, `docs:`, `chore:`). A `feat:` raises the minor version, a `fix:` the patch. Releases and version numbers are automatic, see `SETUP.md`.
+Commits follow the conventional commit style (`feat:`, `fix:`, `docs:`, `chore:`). A `feat:` raises the minor version, a `fix:` the patch, and a breaking change uses `feat!:`. Releases and version numbers are automatic, see `SETUP.md`.

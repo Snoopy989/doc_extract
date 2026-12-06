@@ -1,292 +1,374 @@
 from __future__ import annotations
 
-import importlib
-import json
-import runpy
-import sys
-from importlib.metadata import PackageNotFoundError
+import math
+from enum import Enum
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
 
-import pypdfium2 as pdfium
 import pytest
 
-import doc_extract
-from doc_extract import ExtractionError, UnsupportedFileType, extract
-from doc_extract.cli import main
-from doc_extract.pdf import paragraphs
+from doc_extract import (
+    DeviceError,
+    ExtractionError,
+    Settings,
+    UnsupportedFileType,
+    extract,
+)
+from doc_extract.device import GpuProbe, check_device, probe_cuda
+from doc_extract.reader import MODELS_MARKER, build_converter, ensure_models
+
+CPU = Settings(device="cpu")
+NO_GPU = GpuProbe(False, "PyTorch found no NVIDIA GPU")
+HAS_GPU = GpuProbe(True, "Test GPU")
 
 
-def test_pdf_returns_pages_headings_and_title(sample_pdf: Path) -> None:
-    doc = extract(sample_pdf)
-    assert doc.file_type == "pdf"
-    assert doc.page_count == 3
-    assert doc.title == "A Test Book"
-    headings = [(b.text, b.level, b.page) for b in doc.blocks if b.kind == "heading"]
-    assert headings == [("Chapter One", 1, 1), ("A Section", 2, 2)]
-    paras = [(b.text, b.page) for b in doc.blocks if b.kind == "paragraph"]
-    assert paras[0] == ("The tides follow the moon. They rise and fall twice a day.", 1)
-    assert paras[1] == ("Second page text.", 2)
-    assert len(paras) == 2  # the blank page adds nothing
+class Grade(Enum):
+    GOOD = "good"
+    POOR = "poor"
 
 
-def test_pdf_blocks_are_in_reading_order(sample_pdf: Path) -> None:
-    kinds = [(b.kind, b.page) for b in extract(sample_pdf).blocks]
-    assert kinds == [("heading", 1), ("paragraph", 1), ("heading", 2), ("paragraph", 2)]
+class FakeDocument:
+    def export_to_markdown(self) -> str:
+        return "# Title\n\nText"
+
+    def export_to_dict(self) -> dict[str, Any]:
+        return {"schema_name": "DoclingDocument", "texts": []}
 
 
-def test_docx_returns_headings_paragraphs_and_tables(sample_docx: Path) -> None:
-    doc = extract(sample_docx)
-    assert doc.file_type == "docx"
-    assert doc.page_count is None
-    assert doc.title == "A Test Report"
-    assert [(b.kind, b.text, b.level) for b in doc.blocks] == [
-        ("heading", "A Title", 1),
-        ("heading", "Introduction", 1),
-        ("paragraph", "First paragraph.", None),
-        ("heading", "Details", 2),
-        ("paragraph", "Second paragraph.", None),
-        ("table", "Name | Value\nalpha | 1", None),
-    ]
-    assert all(b.page is None for b in doc.blocks)
+def fake_converter(
+    status: str = "success",
+    errors: tuple[str, ...] = (),
+    pages: dict[int, Any] | None = None,
+    seen: list[tuple[Settings, str]] | None = None,
+) -> Any:
+    """A stand in for Docling's converter. It returns what the real one would."""
+
+    def factory(settings: Settings, device: str) -> Any:
+        if seen is not None:
+            seen.append((settings, device))
+
+        def convert(path: Path) -> Any:
+            return SimpleNamespace(
+                status=SimpleNamespace(value=status),
+                errors=list(errors),
+                document=FakeDocument(),
+                confidence=SimpleNamespace(pages=pages or {}),
+            )
+
+        return SimpleNamespace(convert=convert)
+
+    return factory
 
 
-def test_file_type_is_decided_by_extension_ignoring_case(sample_pdf: Path, tmp_path: Path) -> None:
-    upper = tmp_path / "SHOUT.PDF"
-    upper.write_bytes(sample_pdf.read_bytes())
-    assert extract(upper).file_type == "pdf"
+def scores(layout: float, ocr: float = math.nan, grade: Grade = Grade.GOOD) -> Any:
+    return SimpleNamespace(
+        layout_score=layout,
+        ocr_score=ocr,
+        parse_score=0.9,
+        table_score=math.nan,
+        mean_grade=grade,
+        low_grade=Grade.POOR,
+    )
 
 
-def test_unreadable_and_unsupported_files(tmp_path: Path) -> None:
-    broken = tmp_path / "broken.pdf"
-    broken.write_bytes(b"this is not a pdf")
+# ---- The device check ----
+
+
+def test_gpu_with_no_gpu_gives_a_structured_error(sample_pdf: Path) -> None:
+    seen: list[tuple[Settings, str]] = []
+    with pytest.raises(DeviceError) as caught:
+        extract(
+            sample_pdf,
+            Settings(device="gpu"),
+            gpu_probe=lambda: NO_GPU,
+            converter_factory=fake_converter(seen=seen),
+        )
+    assert caught.value.asked == "gpu"
+    assert caught.value.found == "PyTorch found no NVIDIA GPU"
+    assert "does not fall back to CPU" in str(caught.value)
+    assert seen == []  # the file was never read
+
+
+def test_gpu_with_a_gpu_uses_cuda(sample_pdf: Path) -> None:
+    seen: list[tuple[Settings, str]] = []
+    result = extract(
+        sample_pdf,
+        Settings(device="gpu"),
+        gpu_probe=lambda: HAS_GPU,
+        converter_factory=fake_converter(seen=seen),
+    )
+    assert seen[0][1] == "cuda"
+    assert result.record["device"] == "cuda"
+
+
+def test_cpu_is_used_only_when_set_and_never_probes(sample_pdf: Path) -> None:
+    def boom() -> GpuProbe:
+        raise AssertionError("cpu must not look for a GPU")
+
+    result = extract(sample_pdf, CPU, gpu_probe=boom, converter_factory=fake_converter())
+    assert result.record["device"] == "cpu"
+
+
+def test_check_device_returns_names() -> None:
+    assert check_device("cpu") == "cpu"
+    assert check_device("gpu", lambda: HAS_GPU) == "cuda"
+
+
+def test_real_probe_reports_without_crashing() -> None:
+    found = probe_cuda()
+    assert isinstance(found.available, bool)
+    assert found.detail
+
+
+# ---- Settings ----
+
+
+def test_default_device_is_gpu() -> None:
+    assert Settings().device == "gpu"
+    assert Settings.from_env({}).device == "gpu"
+
+
+def test_settings_from_the_environment(tmp_path: Path) -> None:
+    s = Settings.from_env(
+        {
+            "DOC_EXTRACT_DEVICE": " CPU ",
+            "DOC_EXTRACT_MODEL_CACHE": str(tmp_path),
+            "DOC_EXTRACT_THREADS": "8",
+        }
+    )
+    assert (s.device, s.model_cache, s.num_threads) == ("cpu", tmp_path, 8)
+    assert s.to_record()["model_cache"] == str(tmp_path)
+    assert Settings().to_record()["model_cache"] is None
+
+
+@pytest.mark.parametrize(
+    "env",
+    [
+        {"DOC_EXTRACT_DEVICE": "tpu"},
+        {"DOC_EXTRACT_THREADS": "many"},
+        {"DOC_EXTRACT_THREADS": "0"},
+    ],
+)
+def test_bad_settings_are_refused(env: dict[str, str]) -> None:
     with pytest.raises(ExtractionError):
-        extract(broken)
-    bad_docx = tmp_path / "bad.docx"
-    bad_docx.write_bytes(b"nor is this")
-    with pytest.raises(ExtractionError):
-        extract(bad_docx)
-    with pytest.raises(ExtractionError):
-        extract(tmp_path / "missing.pdf")
-    old = tmp_path / "old.doc"
-    old.write_bytes(b"x")
-    with pytest.raises(UnsupportedFileType, match=r"Save it as \.docx"):
-        extract(old)
-    txt = tmp_path / "notes.txt"
-    txt.write_text("hello")
-    with pytest.raises(UnsupportedFileType):
-        extract(txt)
+        Settings.from_env(env)
 
 
-def test_paragraph_cleanup() -> None:
-    raw = "A para-\r\ngraph split over\r\nlines.\r\n\r\nSecond one.\r\n   \r\n\r\n"
-    assert paragraphs(raw) == ["A paragraph split over lines.", "Second one."]
-    assert paragraphs("") == []
-    assert paragraphs("with\x00nulls") == ["withnulls"]
-    assert paragraphs("high\u2010\nlighting and soft\u00ad\nhyphen") == [
-        "highlighting and softhyphen"
-    ]
-    assert paragraphs("Chapter\xa01.\xa0Intro") == ["Chapter 1. Intro"]
+def test_settings_read_the_real_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DOC_EXTRACT_DEVICE", "cpu")
+    assert Settings.from_env().device == "cpu"
 
 
-def test_pdf_without_a_title_in_its_metadata_has_none(tmp_path: Path) -> None:
-    from reportlab.pdfgen import canvas
-
-    path = tmp_path / "untitled.pdf"
-    c = canvas.Canvas(str(path))
-    c.setTitle("")
-    c.bookmarkPage("a")
-    c.addOutlineEntry("Contents", "a", level=0)
-    c.drawString(72, 750, "Some text.")
-    c.save()
-    assert extract(path).title is None
+# ---- File types and errors ----
 
 
-def test_text_joins_blocks(sample_docx: Path) -> None:
-    assert extract(sample_docx).text().startswith("A Title\n\nIntroduction\n\nFirst paragraph.")
+def test_missing_file(tmp_path: Path) -> None:
+    with pytest.raises(ExtractionError, match="No such file"):
+        extract(tmp_path / "nope.pdf", CPU)
 
 
-def test_cli_prints_json_and_reports_errors(
-    sample_docx: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    assert main([str(sample_docx)]) == 0
-    data = json.loads(capsys.readouterr().out)
-    assert data["title"] == "A Test Report"
-    assert data["blocks"][0]["kind"] == "heading"
-    assert main([str(tmp_path / "nope.pdf")]) == 1
-    assert "error:" in capsys.readouterr().err
+@pytest.mark.parametrize(("name", "hint"), [("old.doc", ".docx"), ("old.ppt", ".pptx")])
+def test_old_formats_say_what_to_do(tmp_path: Path, name: str, hint: str) -> None:
+    path = tmp_path / name
+    path.write_bytes(b"x")
+    with pytest.raises(UnsupportedFileType, match=hint):
+        extract(path, CPU)
 
 
-def test_version_is_set() -> None:
-    assert doc_extract.__version__
+def test_other_types_are_refused(tmp_path: Path) -> None:
+    path = tmp_path / "sheet.xlsx"
+    path.write_bytes(b"x")
+    with pytest.raises(UnsupportedFileType, match="PDF, Word"):
+        extract(path, CPU)
 
 
-def test_module_entry_point_runs_the_cli(
-    sample_docx: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    monkeypatch.setattr(sys, "argv", ["doc_extract", str(sample_docx)])
-    with pytest.raises(SystemExit) as exit_info:
-        runpy.run_module("doc_extract", run_name="__main__")
-    assert exit_info.value.code == 0
-    assert "A Test Report" in capsys.readouterr().out
+def test_a_failed_read_becomes_extraction_error(sample_pdf: Path) -> None:
+    with pytest.raises(ExtractionError, match="could not read"):
+        extract(
+            sample_pdf,
+            CPU,
+            converter_factory=fake_converter(status="failure", errors=("bad xref",)),
+        )
 
 
-def test_version_falls_back_when_not_installed(monkeypatch: pytest.MonkeyPatch) -> None:
-    def missing(_name: str) -> str:
-        raise PackageNotFoundError
+def test_a_crash_inside_docling_becomes_extraction_error(sample_pdf: Path) -> None:
+    def factory(settings: Settings, device: str) -> Any:
+        def convert(path: Path) -> Any:
+            raise RuntimeError("model missing")
 
-    monkeypatch.setattr("importlib.metadata.version", missing)
-    try:
-        assert importlib.reload(doc_extract).__version__ == "unknown"
-    finally:
-        monkeypatch.undo()
-        importlib.reload(doc_extract)
+        return SimpleNamespace(convert=convert)
+
+    with pytest.raises(ExtractionError, match="model missing"):
+        extract(sample_pdf, CPU, converter_factory=factory)
 
 
-def test_pdf_read_failure_becomes_extraction_error(
+def test_our_own_errors_pass_through(sample_pdf: Path) -> None:
+    def factory(settings: Settings, device: str) -> Any:
+        def convert(path: Path) -> Any:
+            raise ExtractionError("already worded")
+
+        return SimpleNamespace(convert=convert)
+
+    with pytest.raises(ExtractionError, match=r"^already worded$"):
+        extract(sample_pdf, CPU, converter_factory=factory)
+
+
+# ---- Results ----
+
+
+def test_pdf_and_image_results_carry_page_grades(sample_pdf: Path, sample_png: Path) -> None:
+    pages = {2: scores(0.8, 0.7, Grade.POOR), 1: scores(0.95)}
+    for path, kind in [(sample_pdf, "pdf"), (sample_png, "image")]:
+        result = extract(path, CPU, converter_factory=fake_converter(pages=pages))
+        assert result.file_type == kind
+        assert [p.page for p in result.pages] == [1, 2]  # sorted
+        assert result.graded
+        assert result.pages[0].ocr_score is None  # NaN becomes None
+        assert result.pages[0].layout_score == 0.95
+        assert result.pages[1].mean_grade == "poor"
+        assert result.pages[1].low_grade == "poor"
+
+
+def test_partial_success_keeps_the_warnings(sample_pdf: Path) -> None:
+    result = extract(
+        sample_pdf,
+        CPU,
+        converter_factory=fake_converter(status="partial_success", errors=("page 3 failed",)),
+    )
+    assert result.status == "partial_success"
+    assert result.warnings == ("page 3 failed",)
+
+
+def test_the_record_names_the_extractor_and_settings(sample_pdf: Path) -> None:
+    result = extract(
+        sample_pdf, Settings(device="cpu", num_threads=2), converter_factory=fake_converter()
+    )
+    assert result.record["extractor"].startswith("doc_extract ")
+    assert result.record["docling"] != ""
+    assert result.record["settings"]["num_threads"] == 2
+    assert result.record["settings"]["device"] == "cpu"
+
+
+def test_json_and_markdown(sample_pdf: Path) -> None:
+    result = extract(sample_pdf, CPU, converter_factory=fake_converter(pages={1: scores(0.9)}))
+    brief = result.to_dict()
+    assert "document" not in brief
+    assert brief["pages"][0]["page"] == 1
+    full = result.to_dict(include_document=True)
+    assert full["document"]["schema_name"] == "DoclingDocument"
+    assert result.markdown().startswith("# Title")
+    assert not extract(sample_pdf, CPU, converter_factory=fake_converter()).graded
+
+
+def test_settings_default_to_the_environment(
     sample_pdf: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def broken(*_args: object, **_kwargs: object) -> None:
-        raise pdfium.PdfiumError("damaged outline")
-
-    monkeypatch.setattr(pdfium.PdfDocument, "get_toc", broken)
-    with pytest.raises(ExtractionError, match="Could not read"):
-        extract(sample_pdf)
+    monkeypatch.setenv("DOC_EXTRACT_DEVICE", "cpu")
+    result = extract(sample_pdf, converter_factory=fake_converter())
+    assert result.record["device"] == "cpu"
 
 
-# ---- quality flags -------------------------------------------------------------------------
+# ---- Real Docling. Word and PowerPoint need no downloaded models, so they run for real. ----
 
 
-def _codes(doc: doc_extract.ExtractedDocument) -> dict[str, tuple[int, ...]]:
-    return {i.code: i.pages for i in doc.issues}
+def test_word_is_read_for_real(sample_docx: Path) -> None:
+    result = extract(sample_docx, CPU)
+    assert result.file_type == "docx"
+    assert result.status == "success"
+    assert not result.graded  # Docling does not grade Word files
+    text = result.markdown()
+    assert "A Title" in text
+    assert "The tides follow the moon." in text
+    assert "alpha" in text  # the table cell
+    assert result.to_dict(include_document=True)["document"]["tables"]
 
 
-def _make_pdf(path: Path, pages: list[str], title: str = "T") -> Path:
-    """pages items: 'text:...', 'image', 'drawing' or 'blank'."""
-    from PIL import Image
-    from reportlab.pdfgen import canvas
-
-    c = canvas.Canvas(str(path))
-    c.setTitle(title)
-    for spec in pages:
-        if spec.startswith("text:"):
-            y = 750
-            for line in spec[5:].split("\n"):
-                c.drawString(72, y, line)
-                y -= 14
-        elif spec == "image":
-            c.drawInlineImage(Image.new("RGB", (20, 20), "white"), 72, 600, 100, 100)
-        elif spec == "drawing":
-            c.rect(72, 600, 100, 100, fill=1)
-        c.showPage()
-    c.save()
-    return path
+def test_powerpoint_is_read_for_real(sample_pptx: Path) -> None:
+    result = extract(sample_pptx, CPU)
+    assert result.file_type == "pptx"
+    assert "Slide title" in result.markdown()
+    assert "Body text on the slide" in result.markdown()
 
 
-def test_clean_pdf_has_no_issues(tmp_path: Path) -> None:
-    doc = extract(_make_pdf(tmp_path / "ok.pdf", ["text:Hello world, this is fine."]))
-    assert doc.issues == ()
-    assert doc.quality == "ok"
+def test_the_real_converter_builds_for_cpu_and_gpu_settings(tmp_path: Path) -> None:
+    for device in ("cpu", "cuda"):
+        converter = build_converter(Settings(device="cpu", model_cache=tmp_path), device)
+        assert converter is not None
+    assert build_converter(CPU, "cpu") is not None
 
 
-def test_blank_and_image_only_pages_are_told_apart(sample_pdf: Path, tmp_path: Path) -> None:
-    doc = extract(sample_pdf)  # page 3 is blank
-    assert _codes(doc)["blank_page"] == (3,)
-    assert doc.quality == "ok"
-
-    pages = ["text:Real words here.", "image", "drawing", "blank", "image"]
-    doc = extract(_make_pdf(tmp_path / "mixed.pdf", pages))
-    codes = _codes(doc)
-    assert codes["image_only_page"] == (2, 5)
-    assert codes["no_text_page"] == (3,)
-    assert codes["blank_page"] == (4,)
-    assert codes["mostly_empty"] == (2, 3, 4, 5)
-    assert doc.quality == "warnings"
-    assert [i.severity for i in doc.issues] == sorted(
-        (i.severity for i in doc.issues),
-        key={"error": 0, "warning": 1, "info": 2}.get,  # type: ignore[arg-type]
-    )
+# ---- Switches from the environment ----
 
 
-def test_pdf_with_no_text_needs_review(tmp_path: Path) -> None:
-    doc = extract(_make_pdf(tmp_path / "scan.pdf", ["image", "image"]))
-    assert doc.issues[0].code == "no_text_at_all"
-    assert doc.quality == "needs_review"
+def test_ocr_and_table_switches_from_the_environment() -> None:
+    s = Settings.from_env({"DOC_EXTRACT_OCR": "off", "DOC_EXTRACT_TABLES": "No"})
+    assert (s.do_ocr, s.do_table_structure) == (False, False)
+    s = Settings.from_env({"DOC_EXTRACT_OCR": "1", "DOC_EXTRACT_TABLES": " TRUE "})
+    assert (s.do_ocr, s.do_table_structure) == (True, True)
+    assert Settings.from_env({}).do_ocr is True
 
 
-def test_garbled_equation_and_table_pages(tmp_path: Path) -> None:
-    maths = "text:" + " ".join("∑∈≤" for _ in range(8)) + " the sum"
-    table = "text:" + "\n".join(f"Row {n}  10  20  30" for n in range(6))
-    doc = extract(_make_pdf(tmp_path / "hard.pdf", [maths, table, "text:Plain words."]))
-    codes = _codes(doc)
-    assert codes["equations_suspected"] == (1,)
-    assert codes["table_suspected"] == (2,)
+def test_a_bad_switch_is_refused() -> None:
+    with pytest.raises(ExtractionError, match="DOC_EXTRACT_OCR"):
+        Settings.from_env({"DOC_EXTRACT_OCR": "maybe"})
 
 
-def test_long_pdf_without_outline_and_junk_title(tmp_path: Path) -> None:
-    path = _make_pdf(
-        tmp_path / "long.pdf",
-        [f"text:Page {n} has words." for n in range(12)],
-        "Microsoft Word - x.docx",
-    )
-    doc = extract(path)
-    assert "no_outline" in _codes(doc)
-    assert "junk_title" in _codes(doc)
-    assert doc.title is None
+# ---- The model cache ----
 
 
-def test_docx_issues(tmp_path: Path) -> None:
-    from docx import Document
-
-    empty = tmp_path / "empty.docx"
-    Document().save(str(empty))
-    assert extract(empty).issues[0].code == "no_text_at_all"
-
-    from PIL import Image
-
-    pic = tmp_path / "pic.docx"
-    Image.new("RGB", (10, 10), "white").save(tmp_path / "p.png")
-    d = Document()
-    d.add_picture(str(tmp_path / "p.png"))
-    d.save(str(pic))
-    assert extract(pic).issues[0].code == "image_only_page"
-    assert extract(pic).quality == "needs_review"
-
-    mixed = tmp_path / "mixed.docx"
-    d = Document()
-    d.core_properties.title = "report.docx"
-    for n in range(55):
-        d.add_paragraph(f"Paragraph {n}.")
-    d.add_picture(str(tmp_path / "p.png"))
-    d.save(str(mixed))
-    doc = extract(mixed)
-    assert {"has_pictures", "no_outline", "junk_title"} <= set(_codes(doc))
-    assert doc.quality == "ok"
+def test_an_empty_cache_is_filled_once_for_a_pdf(sample_pdf: Path, tmp_path: Path) -> None:
+    cache = tmp_path / "models"
+    fetched: list[Path] = []
+    settings = Settings(device="cpu", model_cache=cache)
+    for _ in range(2):
+        extract(
+            sample_pdf, settings, converter_factory=fake_converter(), model_fetcher=fetched.append
+        )
+    assert fetched == [cache]  # the second run reuses it
+    assert (cache / MODELS_MARKER).is_file()
 
 
-def test_to_dict_includes_quality_and_issues(tmp_path: Path) -> None:
-    data = extract(_make_pdf(tmp_path / "s.pdf", ["image"])).to_dict()
-    assert data["quality"] == "needs_review"
-    assert data["issues"][0]["code"] == "no_text_at_all"
-    assert data["issues"][0]["pages"] == ()
+def test_a_new_docling_version_fetches_again(tmp_path: Path) -> None:
+    (tmp_path / MODELS_MARKER).write_text("0.0.1\n")
+    fetched: list[Path] = []
+    ensure_models(Settings(device="cpu", model_cache=tmp_path), "pdf", fetched.append)
+    assert fetched == [tmp_path]
 
 
-def test_cli_reports_the_extractor_version(
-    sample_docx: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    assert main([str(sample_docx)]) == 0
-    data = json.loads(capsys.readouterr().out)
-    assert data["extractor"].startswith("doc_extract ")
-    assert data["quality"] == "ok"
+@pytest.mark.parametrize("file_type", ["docx", "pptx"])
+def test_word_and_powerpoint_never_download_models(file_type: str, tmp_path: Path) -> None:
+    def boom(folder: Path) -> None:
+        raise AssertionError("no download for this type")
+
+    ensure_models(Settings(device="cpu", model_cache=tmp_path), file_type, boom)
+    assert not (tmp_path / MODELS_MARKER).exists()
 
 
-def test_garbled_text_detection(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    from doc_extract import quality
+def test_no_cache_setting_means_no_fetch() -> None:
+    def boom(folder: Path) -> None:
+        raise AssertionError("no cache folder was set")
 
-    assert quality.is_garbled("\ufffd" * 10 + " some readable words after")
-    assert quality.is_garbled("(cid:12)(cid:40)(cid:7) " * 3)
-    assert not quality.is_garbled("A normal sentence with plenty of readable words in it.")
-    assert not quality.is_garbled("\ufffd\ufffd")  # too short to judge
-    # The reader records the page when the check fires.
-    monkeypatch.setattr(quality, "is_garbled", lambda _text: True)
-    doc = extract(_make_pdf(tmp_path / "g.pdf", ["text:Some text.", "text:More text."]))
-    assert _codes(doc)["garbled_text"] == (1, 2)
+    ensure_models(Settings(device="cpu"), "pdf", boom)
+
+
+def test_a_failed_download_says_where_and_why(sample_pdf: Path, tmp_path: Path) -> None:
+    def fail(folder: Path) -> None:
+        raise OSError("no route to host")
+
+    with pytest.raises(ExtractionError, match="no route to host"):
+        extract(
+            sample_pdf,
+            Settings(device="cpu", model_cache=tmp_path),
+            converter_factory=fake_converter(),
+            model_fetcher=fail,
+        )
+    assert not (tmp_path / MODELS_MARKER).exists()
+
+
+def test_a_converter_that_cannot_be_built_is_an_extraction_error(sample_pdf: Path) -> None:
+    def factory(settings: Settings, device: str) -> Any:
+        raise ImportError("a part is missing")
+
+    with pytest.raises(ExtractionError, match="a part is missing"):
+        extract(sample_pdf, CPU, converter_factory=factory)

@@ -1,30 +1,45 @@
-"""Command line use: doc_extract FILE prints the result as JSON."""
+"""Command line use: doc_extract FILE prints a short summary as JSON."""
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
+from pathlib import Path
 
-from . import __version__, extract
+from . import extract
 from .models import ExtractionError
+from .settings import ENV_DEVICE, ENV_MODEL_CACHE, Settings
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="doc_extract", description="Extract a PDF or Word file.")
-    parser.add_argument("file", help="A .pdf or .docx file")
+    parser = argparse.ArgumentParser(
+        prog="doc_extract",
+        description="Extract a PDF, Word, PowerPoint or image file with Docling.",
+    )
+    parser.add_argument("file", help="A .pdf, .docx, .pptx or image file")
+    parser.add_argument("--device", choices=["gpu", "cpu"], help="Overrides DOC_EXTRACT_DEVICE.")
+    parser.add_argument("--model-cache", type=Path, help="Overrides DOC_EXTRACT_MODEL_CACHE.")
+    parser.add_argument("--full", action="store_true", help="Include the whole Docling document.")
+    parser.add_argument("--markdown", action="store_true", help="Print Markdown, not JSON.")
     args = parser.parse_args(argv)
     try:
-        doc = extract(args.file)
+        # Arguments replace the environment before anything is validated, so a bad value in an
+        # environment variable that an argument overrides is not an error.
+        env = dict(os.environ)
+        if args.device:
+            env[ENV_DEVICE] = args.device
+        if args.model_cache:
+            env[ENV_MODEL_CACHE] = str(args.model_cache)
+        result = extract(args.file, Settings.from_env(env))
     except ExtractionError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
-    json.dump(
-        {**doc.to_dict(), "extractor": f"doc_extract {__version__}"},
-        sys.stdout,
-        indent=2,
-        ensure_ascii=False,
-    )
+    if args.markdown:
+        sys.stdout.write(result.markdown() + "\n")
+        return 0
+    json.dump(result.to_dict(include_document=args.full), sys.stdout, indent=2, ensure_ascii=False)
     sys.stdout.write("\n")
     return 0
 
