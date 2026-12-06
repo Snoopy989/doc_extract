@@ -5,21 +5,26 @@ build-backend = "hatchling.build"
 [project]
 name = "doc_extract"
 version = "0.2.2"
-description = "Extracts text, headings and page numbers from PDF and Word files, for RAG ingestion."
+description = "Reads PDF, Word, PowerPoint and image files with Docling, for RAG ingestion."
 readme = "README.md"
 license = { file = "LICENSE" }
 requires-python = ">=3.11"
 authors = [{ name = "Gregory Technical Consulting LLC" }]
 dependencies = [
-  "pypdfium2>=5,<6",
-  "python-docx>=1.1,<2",
+  # Pinned on purpose. Docling and PyTorch change behavior between releases, so Dependabot
+  # proposes each bump and the tests decide. Docling itself leaves PyTorch unpinned, so it is
+  # named here. On Linux the PyPI wheel is the CUDA build. For a CPU only image, install a CPU
+  # build of the same version first.
+  "docling==2.156.0",
+  "torch==2.15.0",
 ]
 
 [project.optional-dependencies]
 dev = [
   "pytest>=8",
   "pytest-cov>=5",
-  "reportlab>=4",
+  "python-docx>=1.1,<2",
+  "python-pptx>=1,<2",
   "ruff>=0.6",
   "mypy>=2.4.1",
   "pip-audit>=2.7",
@@ -44,7 +49,7 @@ strict = true
 files = ["src", "tests"]
 
 [[tool.mypy.overrides]]
-module = ["reportlab.*", "pypdfium2.*"]
+module = ["docling.*", "docling_core.*", "pptx.*", "torch.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]
