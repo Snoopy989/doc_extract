@@ -43,3 +43,21 @@ def test_cli_gpu_without_a_gpu_exits_with_the_structured_error(
     )
     assert cli.main([str(sample_docx), "--device", "gpu"]) == 1
     assert "no GPU here" in capsys.readouterr().err
+
+
+def test_a_flag_replaces_a_bad_environment_value(
+    sample_docx: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("DOC_EXTRACT_DEVICE", "cuda")  # not a valid value
+    assert cli.main([str(sample_docx), "--device", "cpu"]) == 0
+    assert json.loads(capsys.readouterr().out)["record"]["device"] == "cpu"
+    assert cli.main([str(sample_docx)]) == 1  # without the flag the bad value is reported
+    assert "DOC_EXTRACT_DEVICE" in capsys.readouterr().err
+
+
+def test_ocr_can_be_switched_off_by_the_environment(
+    sample_docx: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("DOC_EXTRACT_OCR", "false")
+    assert cli.main([str(sample_docx), "--device", "cpu"]) == 0
+    assert json.loads(capsys.readouterr().out)["record"]["settings"]["do_ocr"] is False

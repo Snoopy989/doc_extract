@@ -15,6 +15,22 @@ Device = Literal["gpu", "cpu"]
 ENV_DEVICE = "DOC_EXTRACT_DEVICE"
 ENV_MODEL_CACHE = "DOC_EXTRACT_MODEL_CACHE"
 ENV_THREADS = "DOC_EXTRACT_THREADS"
+ENV_OCR = "DOC_EXTRACT_OCR"
+ENV_TABLES = "DOC_EXTRACT_TABLES"
+
+_TRUE = {"1", "true", "yes", "on"}
+_FALSE = {"0", "false", "no", "off"}
+
+
+def _flag(source: Mapping[str, str], name: str, default: bool) -> bool:
+    text = source.get(name, "").strip().lower()
+    if not text:
+        return default
+    if text in _TRUE:
+        return True
+    if text in _FALSE:
+        return False
+    raise ExtractionError(f"{name} must be true or false, not {text!r}.")
 
 
 @dataclass(frozen=True)
@@ -41,7 +57,7 @@ class Settings:
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> Settings:
-        """Reads DOC_EXTRACT_DEVICE, DOC_EXTRACT_MODEL_CACHE and DOC_EXTRACT_THREADS."""
+        """Reads the DOC_EXTRACT_ variables: DEVICE, MODEL_CACHE, THREADS, OCR and TABLES."""
         source = os.environ if env is None else env
         defaults = cls()
         device = source.get(ENV_DEVICE, defaults.device).strip().lower()
@@ -59,4 +75,6 @@ class Settings:
             device=device,  # type: ignore[arg-type]
             model_cache=Path(cache) if cache else None,
             num_threads=threads,
+            do_ocr=_flag(source, ENV_OCR, defaults.do_ocr),
+            do_table_structure=_flag(source, ENV_TABLES, defaults.do_table_structure),
         )

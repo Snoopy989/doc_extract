@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 
 from . import extract
 from .models import ExtractionError
-from .settings import Settings
+from .settings import ENV_DEVICE, ENV_MODEL_CACHE, Settings
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -24,15 +25,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--markdown", action="store_true", help="Print Markdown, not JSON.")
     args = parser.parse_args(argv)
     try:
-        base = Settings.from_env()
-        settings = Settings(
-            device=args.device or base.device,
-            model_cache=args.model_cache or base.model_cache,
-            num_threads=base.num_threads,
-            do_ocr=base.do_ocr,
-            do_table_structure=base.do_table_structure,
-        )
-        result = extract(args.file, settings)
+        # Arguments replace the environment before anything is validated, so a bad value in an
+        # environment variable that an argument overrides is not an error.
+        env = dict(os.environ)
+        if args.device:
+            env[ENV_DEVICE] = args.device
+        if args.model_cache:
+            env[ENV_MODEL_CACHE] = str(args.model_cache)
+        result = extract(args.file, Settings.from_env(env))
     except ExtractionError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1

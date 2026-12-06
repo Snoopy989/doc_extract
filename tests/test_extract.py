@@ -16,7 +16,7 @@ from doc_extract import (
     extract,
 )
 from doc_extract.device import GpuProbe, check_device, probe_cuda
-from doc_extract.reader import build_converter
+from doc_extract.reader import MODELS_MARKER, build_converter, ensure_models
 
 CPU = Settings(device="cpu")
 NO_GPU = GpuProbe(False, "PyTorch found no NVIDIA GPU")
@@ -296,3 +296,79 @@ def test_the_real_converter_builds_for_cpu_and_gpu_settings(tmp_path: Path) -> N
         converter = build_converter(Settings(device="cpu", model_cache=tmp_path), device)
         assert converter is not None
     assert build_converter(CPU, "cpu") is not None
+
+
+# ---- Switches from the environment ----
+
+
+def test_ocr_and_table_switches_from_the_environment() -> None:
+    s = Settings.from_env({"DOC_EXTRACT_OCR": "off", "DOC_EXTRACT_TABLES": "No"})
+    assert (s.do_ocr, s.do_table_structure) == (False, False)
+    s = Settings.from_env({"DOC_EXTRACT_OCR": "1", "DOC_EXTRACT_TABLES": " TRUE "})
+    assert (s.do_ocr, s.do_table_structure) == (True, True)
+    assert Settings.from_env({}).do_ocr is True
+
+
+def test_a_bad_switch_is_refused() -> None:
+    with pytest.raises(ExtractionError, match="DOC_EXTRACT_OCR"):
+        Settings.from_env({"DOC_EXTRACT_OCR": "maybe"})
+
+
+# ---- The model cache ----
+
+
+def test_an_empty_cache_is_filled_once_for_a_pdf(sample_pdf: Path, tmp_path: Path) -> None:
+    cache = tmp_path / "models"
+    fetched: list[Path] = []
+    settings = Settings(device="cpu", model_cache=cache)
+    for _ in range(2):
+        extract(
+            sample_pdf, settings, converter_factory=fake_converter(), model_fetcher=fetched.append
+        )
+    assert fetched == [cache]  # the second run reuses it
+    assert (cache / MODELS_MARKER).is_file()
+
+
+def test_a_new_docling_version_fetches_again(tmp_path: Path) -> None:
+    (tmp_path / MODELS_MARKER).write_text("0.0.1\n")
+    fetched: list[Path] = []
+    ensure_models(Settings(device="cpu", model_cache=tmp_path), "pdf", fetched.append)
+    assert fetched == [tmp_path]
+
+
+@pytest.mark.parametrize("file_type", ["docx", "pptx"])
+def test_word_and_powerpoint_never_download_models(file_type: str, tmp_path: Path) -> None:
+    def boom(folder: Path) -> None:
+        raise AssertionError("no download for this type")
+
+    ensure_models(Settings(device="cpu", model_cache=tmp_path), file_type, boom)
+    assert not (tmp_path / MODELS_MARKER).exists()
+
+
+def test_no_cache_setting_means_no_fetch() -> None:
+    def boom(folder: Path) -> None:
+        raise AssertionError("no cache folder was set")
+
+    ensure_models(Settings(device="cpu"), "pdf", boom)
+
+
+def test_a_failed_download_says_where_and_why(sample_pdf: Path, tmp_path: Path) -> None:
+    def fail(folder: Path) -> None:
+        raise OSError("no route to host")
+
+    with pytest.raises(ExtractionError, match="no route to host"):
+        extract(
+            sample_pdf,
+            Settings(device="cpu", model_cache=tmp_path),
+            converter_factory=fake_converter(),
+            model_fetcher=fail,
+        )
+    assert not (tmp_path / MODELS_MARKER).exists()
+
+
+def test_a_converter_that_cannot_be_built_is_an_extraction_error(sample_pdf: Path) -> None:
+    def factory(settings: Settings, device: str) -> Any:
+        raise ImportError("a part is missing")
+
+    with pytest.raises(ExtractionError, match="a part is missing"):
+        extract(sample_pdf, CPU, converter_factory=factory)

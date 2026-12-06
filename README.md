@@ -8,11 +8,11 @@ Reads PDF, Word, PowerPoint and image files with [Docling](https://github.com/do
 from doc_extract import Settings, extract
 
 result = extract("books/Title_v2.pdf")  # settings come from the environment
-result.document   # the Docling document: headings, tables, reading order, page numbers
-result.markdown() # the same, as Markdown, for a quick look
-result.pages      # one PageGrades per page (PDF and image files only)
-result.status     # "success" or "partial_success"
-result.record     # extractor and Docling versions, device and settings used
+result.document  # the Docling document: headings, tables, reading order, page numbers
+result.markdown()  # the same, as Markdown, for a quick look
+result.pages  # one PageGrades per page (PDF and image files only)
+result.status  # "success" or "partial_success"
+result.record  # extractor and Docling versions, device and settings used
 ```
 
 Pass settings directly when you want to override the environment:
@@ -41,8 +41,12 @@ If the setting is `gpu` and no NVIDIA GPU is found, `extract` raises `DeviceErro
 | `DOC_EXTRACT_DEVICE` | `device` | `gpu` |
 | `DOC_EXTRACT_MODEL_CACHE` | `model_cache` | Docling's own folder |
 | `DOC_EXTRACT_THREADS` | `num_threads` | 4 |
+| `DOC_EXTRACT_OCR` | `do_ocr` | true |
+| `DOC_EXTRACT_TABLES` | `do_table_structure` | true |
 
-Models are never stored in this repository. Docling downloads them on first use into the model cache folder. In a container, mount that folder as a volume so the models survive restarts and image updates. Changing a model is a settings change.
+On the command line, `--device` and `--model-cache` replace the environment values.
+
+Models are never stored in this repository. With a model cache folder set, `extract` downloads the models into it the first time a PDF or image is read (Docling does not download into a folder it is given, so doc_extract does it first), and reuses them after. A marker file in the folder records the Docling version, and a new version downloads again. Word and PowerPoint files never trigger a download. In a container, mount that folder as a volume so the models survive restarts and image updates. Changing a model is a settings change.
 
 ## What a result holds
 
@@ -72,7 +76,7 @@ This version replaces the earlier extractor completely. The old `Block`, `Issue`
 pip install "doc_extract @ git+https://github.com/Snoopy989/doc_extract@<release tag>"
 ```
 
-Docling pulls in PyTorch, so the install is large. The versions of Docling and PyTorch are pinned, and Dependabot proposes each bump.
+Docling pulls in PyTorch, so the install is large. The versions of Docling (2.156.0) and PyTorch (2.15.0) are pinned, and Dependabot proposes each bump. On Linux the PyPI PyTorch wheel is the CUDA build. For a CPU only image, install a CPU build of the same version first.
 
 ## Libraries and licence
 

@@ -29,6 +29,43 @@ OLD_FORMATS = {".doc": ".docx", ".ppt": ".pptx"}
 
 #: Builds a Docling converter from the settings and the device that was checked.
 ConverterFactory = Callable[[Settings, str], Any]
+#: Downloads Docling's models into a folder.
+ModelFetcher = Callable[[Path], None]
+
+#: Written into the model cache folder when the models are complete, with the Docling version.
+MODELS_MARKER = ".doc_extract_models"
+
+
+def fetch_models(folder: Path) -> None:
+    """Downloads the models Docling needs for PDF and image files into the folder."""
+    from docling.utils.model_downloader import download_models
+
+    download_models(output_dir=folder)
+
+
+def ensure_models(settings: Settings, file_type: str, fetcher: ModelFetcher) -> None:
+    """Fills the model cache folder once, so an empty folder works on the first run.
+
+    Docling treats a folder it is given as models that already exist, and does not download into
+    it. So the models are fetched here first. Only PDF and image files need models, and Word and
+    PowerPoint files never trigger a download. A new Docling version fetches again.
+    """
+    folder = settings.model_cache
+    if folder is None or file_type not in ("pdf", "image"):
+        return
+    marker = folder / MODELS_MARKER
+    version = _docling_version()
+    if marker.is_file() and marker.read_text(encoding="utf-8").strip() == version:
+        return
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        fetcher(folder)
+        marker.write_text(version + "\n", encoding="utf-8")
+    except Exception as exc:
+        raise ExtractionError(
+            f"The models could not be downloaded into {folder} ({exc}). "
+            "Check that this machine can reach Hugging Face, or fill the folder another way."
+        ) from exc
 
 
 def build_converter(settings: Settings, device: str) -> Any:
@@ -100,6 +137,7 @@ def extract(
     *,
     gpu_probe: Callable[[], GpuProbe] | None = None,
     converter_factory: ConverterFactory = build_converter,
+    model_fetcher: ModelFetcher = fetch_models,
 ) -> ExtractionResult:
     """Reads a PDF, Word, PowerPoint or image file with Docling.
 
@@ -124,8 +162,9 @@ def extract(
 
     use = settings or Settings.from_env()
     device = check_device(use.device, gpu_probe or probe_cuda)
-    converter = converter_factory(use, device)
+    ensure_models(use, file_type, model_fetcher)
     try:
+        converter = converter_factory(use, device)
         converted = converter.convert(p)
     except ExtractionError:
         raise

@@ -13,6 +13,6 @@ Release and Dependabot pull requests merge themselves once every check passes an
 
 ## Running Docling for real
 
-Docling downloads its models on first use, so a real PDF or image read needs network access to Hugging Face and a folder to keep them in. Set `DOC_EXTRACT_MODEL_CACHE` to that folder, and mount it as a volume in a container. For a GPU run, the machine needs an NVIDIA GPU, and PyTorch must be a CUDA build. With `DOC_EXTRACT_DEVICE=gpu` and no GPU, extraction stops with an error. Set `DOC_EXTRACT_DEVICE=cpu` only on purpose.
+The first PDF or image read downloads Docling's models into the cache folder, so it needs network access to Hugging Face and a folder to keep them in. Set `DOC_EXTRACT_MODEL_CACHE` to that folder, and mount it as a volume in a container. For a GPU run, the machine needs an NVIDIA GPU, and PyTorch must be a CUDA build. With `DOC_EXTRACT_DEVICE=gpu` and no GPU, extraction stops with an error. Set `DOC_EXTRACT_DEVICE=cpu` only on purpose.
 
 Never commit real documents, secrets or model files. Tests build their own files.
