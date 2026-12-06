@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.2](https://github.com/Snoopy989/doc_extract/compare/v0.2.1...v0.2.2) (2026-12-06)
+
+
+### Documentation
+
+* add instructions for coding agents ([#27](https://github.com/Snoopy989/doc_extract/issues/27)) ([f6aead1](https://github.com/Snoopy989/doc_extract/commit/f6aead1b0a7ebddf6e7b4b4258e95df2728ba42e))
+
 ## [0.2.1](https://github.com/Snoopy989/doc_extract/compare/v0.2.0...v0.2.1) (2026-12-01)
 
 
