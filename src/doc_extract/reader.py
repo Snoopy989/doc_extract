@@ -4,16 +4,14 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable
-from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 from .device import GpuProbe, check_device, probe_cuda
-from .ladder import BASE, Grader, Rung, page_score, run_ladder
+from .ladder import Grader, Rung, page_score, run_ladder
 from .models import (
     ExtractionError,
     ExtractionResult,
-    PageAttempt,
     PageGrades,
     UnsupportedFileType,
 )
@@ -150,33 +148,32 @@ def _page_grades(confidence: Any) -> tuple[PageGrades, ...]:
     )
 
 
-def _first_attempt(g: PageGrades) -> PageAttempt:
-    """The single attempt of a page when the ladder is off, so every page has its record."""
-    return PageAttempt(
-        attempt=0,
-        rung=BASE.name,
-        settings=BASE.to_dict(),
-        layout_score=g.layout_score,
-        ocr_score=g.ocr_score,
-        parse_score=g.parse_score,
-        table_score=g.table_score,
-        mean_grade=g.mean_grade,
-        low_grade=g.low_grade,
-        score=page_score(g),
-        kept=True,
-    )
-
-
 def _rerunner(
-    path: Path, settings: Settings, device: str, factory: ConverterFactory
+    path: Path,
+    settings: Settings,
+    device: str,
+    factory: ConverterFactory,
+    problems: dict[tuple[str, int], tuple[str, ...]],
 ) -> Callable[[Rung, int], tuple[PageGrades, Any]]:
-    """Reads one page again with a rung. One converter is built per rung and reused."""
+    """Reads one page again with a rung. One converter is built per rung and reused.
+
+    A retry that Docling reports as failed raises, so it is recorded as a failed attempt. The
+    problems of a partial success are kept in `problems`, keyed by rung and page.
+    """
     converters: dict[str, Any] = {}
 
     def rerun(rung: Rung, page: int) -> tuple[PageGrades, Any]:
         if rung.name not in converters:
             converters[rung.name] = factory(settings, device, rung)
         converted = converters[rung.name].convert(path, page_range=(page, page))
+        status = str(getattr(converted.status, "value", converted.status)).lower()
+        found = tuple(str(e) for e in converted.errors)
+        if status not in ("success", "partial_success"):
+            raise ExtractionError(
+                f"Docling could not read page {page} ({'; '.join(found) or status})."
+            )
+        if found:
+            problems[(rung.name, page)] = found
         grades = _page_grades(getattr(converted, "confidence", None))
         match = [g for g in grades if g.page == page] or list(grades)
         if not match:
@@ -242,17 +239,24 @@ def extract(
         raise ExtractionError(f"{p.name}: Docling could not read this file ({reasons}).")
 
     pages = _page_grades(getattr(converted, "confidence", None))
+    warnings = [str(e) for e in converted.errors]
     replacements: dict[int, Any] = {}
-    if pages and use.do_ocr and use.ladder:
+    if pages:
+        problems: dict[tuple[str, int], tuple[str, ...]] = {}
+        # With OCR off or an empty ladder no retry happens, but poor pages are still flagged.
+        rungs = use.ladder if use.do_ocr else ()
         pages, replacements = run_ladder(
             pages,
-            use.ladder,
+            rungs,
             use.poor_threshold,
-            _rerunner(p, use, device, converter_factory),
+            _rerunner(p, use, device, converter_factory, problems),
             grader,
         )
-    elif pages:
-        pages = tuple(replace(g, score=page_score(g), attempts=(_first_attempt(g),)) for g in pages)
+        for g in pages:
+            if g.kept_rung and (g.kept_rung, g.page) in problems:
+                warnings.extend(
+                    f"page {g.page} ({g.kept_rung}): {m}" for m in problems[(g.kept_rung, g.page)]
+                )
 
     return ExtractionResult(
         path=str(p),
@@ -261,7 +265,7 @@ def extract(
         pages=pages,
         replacements=replacements,
         status=status,
-        warnings=tuple(str(e) for e in converted.errors),
+        warnings=tuple(warnings),
         record={
             "extractor": f"doc_extract {__version__}",
             "docling": _docling_version(),

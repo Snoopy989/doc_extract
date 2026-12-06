@@ -34,7 +34,7 @@ BASE = Rung("base")
 #: Ordered from cheap to costly. These are starting points, not tuned values.
 DEFAULT_LADDER: tuple[Rung, ...] = (
     Rung("forced_ocr", force_ocr=True),
-    Rung("high_resolution", force_ocr=True, ocr_scale=4.0),
+    Rung("high_resolution", force_ocr=True, ocr_scale=4.0, ocr_engine="rapidocr"),
     Rung("easyocr", force_ocr=True, ocr_scale=3.0, ocr_engine="easyocr"),
 )
 
@@ -75,6 +75,12 @@ def parse_ladder(text: str) -> tuple[Rung, ...]:
         if engine not in OCR_ENGINES:
             raise ExtractionError(
                 f"Rung {item['name']!r}: ocr_engine must be one of {OCR_ENGINES}."
+            )
+        if scale is not None and engine == "auto":
+            # Docling's automatic engine rebuilds its options and drops the scale.
+            raise ExtractionError(
+                f"Rung {item['name']!r}: ocr_scale needs ocr_engine rapidocr or easyocr, "
+                "because the auto engine ignores it."
             )
         force = item.get("force_ocr", False)
         if not isinstance(force, bool):

@@ -202,6 +202,7 @@ def test_a_ladder_from_json() -> None:
         '[{"name": "a", "color": "red"}]',
         '[{"name": "a", "ocr_scale": "big"}]',
         '[{"name": "a", "ocr_scale": 99}]',
+        '[{"name": "a", "ocr_scale": 2}]',
         '[{"name": "a", "ocr_engine": "magic"}]',
         '[{"name": "a", "force_ocr": "yes"}]',
         '[{"name": "a"}, {"name": "a"}]',
@@ -244,7 +245,12 @@ def page_scores(layout: float) -> Any:
     )
 
 
-def ladder_factory(table: dict[Key, float], seen: list[Any] | None = None) -> Any:
+def ladder_factory(
+    table: dict[Key, float],
+    seen: list[Any] | None = None,
+    retry_status: str = "success",
+    retry_errors: tuple[str, ...] = (),
+) -> Any:
     """A fake Docling. The first read gives every page its base score, a retry gives one page."""
     base_pages = sorted(p for (rung, p) in table if rung == "base")
 
@@ -256,8 +262,8 @@ def ladder_factory(table: dict[Key, float], seen: list[Any] | None = None) -> An
         def convert(path: Path, page_range: tuple[int, int] | None = None) -> Any:
             wanted = [page_range[0]] if page_range else base_pages
             return SimpleNamespace(
-                status=SimpleNamespace(value="success"),
-                errors=[],
+                status=SimpleNamespace(value=retry_status if page_range else "success"),
+                errors=list(retry_errors) if page_range else [],
                 document=f"doc:{name}",
                 confidence=SimpleNamespace(
                     pages={p: page_scores(table[(name, p)]) for p in wanted}
@@ -290,6 +296,66 @@ def test_extract_runs_the_ladder_on_poor_pages_only(sample_pdf: Path) -> None:
     assert out["flagged_pages"] == []
 
 
+def test_a_partial_retry_keeps_its_problems_in_the_warnings(sample_pdf: Path) -> None:
+    table = {("base", 1): 0.1, ("forced_ocr", 1): 0.8}
+    result = extract(
+        sample_pdf,
+        Settings(device="cpu"),
+        converter_factory=ladder_factory(
+            table, retry_status="partial_success", retry_errors=("font missing",)
+        ),
+        model_fetcher=lambda folder, easy: None,
+    )
+    assert result.pages[0].kept_rung == "forced_ocr"
+    assert result.warnings == ("page 1 (forced_ocr): font missing",)
+
+
+def test_a_retry_that_fails_is_a_failed_attempt(sample_pdf: Path) -> None:
+    table = {
+        ("base", 1): 0.1,
+        ("forced_ocr", 1): 0.9,
+        ("high_resolution", 1): 0.9,
+        ("easyocr", 1): 0.9,
+    }
+    result = extract(
+        sample_pdf,
+        Settings(device="cpu"),
+        converter_factory=ladder_factory(table, retry_status="failure", retry_errors=("boom",)),
+    )
+    page = result.pages[0]
+    assert page.flagged
+    assert all("boom" in (a.error or "") for a in page.attempts[1:])
+    assert result.replacements == {}
+
+
+def test_full_output_includes_the_winning_retry_documents(sample_pdf: Path) -> None:
+    class Doc:
+        def __init__(self, name: str) -> None:
+            self.name = name
+
+        def export_to_dict(self) -> dict[str, str]:
+            return {"doc": self.name}
+
+    table = {("base", 1): 0.1, ("forced_ocr", 1): 0.8}
+    factory = ladder_factory(table)
+
+    def wrapped(settings: Settings, device: str, rung: Rung | None = None) -> Any:
+        inner = factory(settings, device, rung)
+
+        def convert(path: Path, page_range: tuple[int, int] | None = None) -> Any:
+            out = inner.convert(path, page_range)
+            out.document = Doc(rung.name if rung else "base")
+            return out
+
+        return SimpleNamespace(convert=convert)
+
+    result = extract(sample_pdf, Settings(device="cpu"), converter_factory=wrapped)
+    full = result.to_dict(include_document=True)
+    assert full["document"] == {"doc": "base"}
+    assert full["replacement_documents"] == {"1": {"doc": "forced_ocr"}}
+    assert "replacement_documents" not in result.to_dict()
+
+
 def test_extract_flags_a_page_that_stays_poor(sample_pdf: Path) -> None:
     table = {
         ("base", 1): 0.1,
@@ -303,7 +369,7 @@ def test_extract_flags_a_page_that_stays_poor(sample_pdf: Path) -> None:
     assert result.to_dict()["flagged_pages"] == [1]
 
 
-def test_ocr_off_or_an_empty_ladder_gives_one_attempt_per_page(sample_pdf: Path) -> None:
+def test_ocr_off_or_an_empty_ladder_retries_nothing_but_still_flags(sample_pdf: Path) -> None:
     table = {("base", 1): 0.1}
     built: list[Any] = []
     for settings in (Settings(device="cpu", do_ocr=False), Settings(device="cpu", ladder=())):
@@ -312,7 +378,7 @@ def test_ocr_off_or_an_empty_ladder_gives_one_attempt_per_page(sample_pdf: Path)
         assert [a.rung for a in page.attempts] == ["base"]
         assert page.attempts[0].kept
         assert page.score == 0.1
-        assert not page.flagged  # no ladder ran, so nothing is flagged by it
+        assert page.flagged  # no retry ran, but a poor page is still flagged
     assert set(built) == {"base"}
 
 

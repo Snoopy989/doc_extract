@@ -140,4 +140,7 @@ class ExtractionResult:
         }
         if include_document:
             data["document"] = self.document.export_to_dict()
+            data["replacement_documents"] = {
+                str(page): doc.export_to_dict() for page, doc in sorted(self.replacements.items())
+            }
         return data
