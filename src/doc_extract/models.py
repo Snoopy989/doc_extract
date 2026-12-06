@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from typing import Any
 
 
@@ -28,8 +28,34 @@ class DeviceError(ExtractionError):
 
 
 @dataclass(frozen=True)
+class PageAttempt:
+    """One try at reading a page: which rung of the retry ladder, and what it scored."""
+
+    #: 0 is the first try with the base settings, 1 is the first rung of the ladder, and so on.
+    attempt: int
+    rung: str
+    #: The settings of the rung, as plain values.
+    settings: dict[str, Any]
+    layout_score: float | None = None
+    ocr_score: float | None = None
+    parse_score: float | None = None
+    table_score: float | None = None
+    mean_grade: str | None = None
+    low_grade: str | None = None
+    #: The one number the ladder compared. None when Docling gave no scores.
+    score: float | None = None
+    #: True for the try whose result was kept.
+    kept: bool = False
+    #: Set when the try failed, for example "out of memory". It has no scores then.
+    error: str | None = None
+
+
+@dataclass(frozen=True)
 class PageGrades:
-    """Docling's confidence scores for one page. A score is None when Docling did not give one."""
+    """Docling's confidence scores for one page. A score is None when Docling did not give one.
+
+    The scores and grades are those of the kept try.
+    """
 
     page: int
     layout_score: float | None
@@ -39,6 +65,14 @@ class PageGrades:
     #: Docling's own grade names: poor, fair, good, excellent (or unspecified).
     mean_grade: str
     low_grade: str
+    #: The number the ladder compared: the mean of the scores above that exist.
+    score: float | None = None
+    #: Still poor after the whole ladder. The page is kept and returned, never dropped.
+    flagged: bool = False
+    kept_attempt: int = 0
+    kept_rung: str = "base"
+    #: Every try on this page, in order. Starts with attempt 0.
+    attempts: tuple[PageAttempt, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -57,11 +91,20 @@ class ExtractionResult:
     warnings: tuple[str, ...]
     #: The extractor name and version, the Docling version, the device and the settings used.
     record: dict[str, Any]
+    #: For a page whose kept result came from a later rung, that rung's Docling document for the
+    #: page alone. The main document still holds the first try for every page. Empty when no
+    #: rung beat the first try.
+    replacements: dict[int, Any] = field(default_factory=dict, repr=False)
 
     @property
     def graded(self) -> bool:
         """True when Docling gave page grades for this file."""
         return bool(self.pages)
+
+    @property
+    def flagged_pages(self) -> tuple[int, ...]:
+        """Pages that are still poor after the whole ladder, for review by exception."""
+        return tuple(p.page for p in self.pages if p.flagged)
 
     def markdown(self) -> str:
         """The document as Markdown. Useful for a quick look, not for chunking."""
@@ -83,9 +126,16 @@ class ExtractionResult:
                     "table_score": p.table_score,
                     "mean_grade": p.mean_grade,
                     "low_grade": p.low_grade,
+                    "score": p.score,
+                    "flagged": p.flagged,
+                    "kept_attempt": p.kept_attempt,
+                    "kept_rung": p.kept_rung,
+                    "attempts": [asdict(a) for a in p.attempts],
                 }
                 for p in self.pages
             ],
+            "flagged_pages": list(self.flagged_pages),
+            "replaced_pages": sorted(self.replacements),
             "record": self.record,
         }
         if include_document:

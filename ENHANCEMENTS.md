@@ -45,6 +45,6 @@ Risks: vision models are slower than text extraction, they can invent text that 
 ## 5. Other ideas
 
 - Web pages (a separate issue).
-- The retry ladder for poor pages (a separate issue).
+- Tune the retry ladder: the 0.5 threshold is a placeholder, so pick it from real pages. Merge replaced pages back into one Docling document (today each is kept in `replacements`).
 - Legacy Word `.doc` and PowerPoint `.ppt` files, which need a conversion step.
 - Excel and plain text.

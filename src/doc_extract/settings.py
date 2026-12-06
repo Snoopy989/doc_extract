@@ -8,6 +8,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Literal
 
+from .ladder import DEFAULT_LADDER, DEFAULT_POOR_THRESHOLD, Rung, parse_ladder
 from .models import ExtractionError
 
 Device = Literal["gpu", "cpu"]
@@ -17,6 +18,8 @@ ENV_MODEL_CACHE = "DOC_EXTRACT_MODEL_CACHE"
 ENV_THREADS = "DOC_EXTRACT_THREADS"
 ENV_OCR = "DOC_EXTRACT_OCR"
 ENV_TABLES = "DOC_EXTRACT_TABLES"
+ENV_THRESHOLD = "DOC_EXTRACT_POOR_THRESHOLD"
+ENV_LADDER = "DOC_EXTRACT_LADDER"
 
 _TRUE = {"1", "true", "yes", "on"}
 _FALSE = {"0", "false", "no", "off"}
@@ -31,6 +34,19 @@ def _flag(source: Mapping[str, str], name: str, default: bool) -> bool:
     if text in _FALSE:
         return False
     raise ExtractionError(f"{name} must be true or false, not {text!r}.")
+
+
+def _threshold(source: Mapping[str, str], default: float) -> float:
+    text = source.get(ENV_THRESHOLD, "").strip()
+    if not text:
+        return default
+    try:
+        value = float(text)
+    except ValueError:
+        raise ExtractionError(f"{ENV_THRESHOLD} must be a number from 0 to 1.") from None
+    if not 0 <= value <= 1:
+        raise ExtractionError(f"{ENV_THRESHOLD} must be a number from 0 to 1.")
+    return value
 
 
 @dataclass(frozen=True)
@@ -48,11 +64,16 @@ class Settings:
     do_ocr: bool = True
     #: Rebuild table structure.
     do_table_structure: bool = True
+    #: A page scoring below this is poor and goes up the ladder. A placeholder until tests set it.
+    poor_threshold: float = DEFAULT_POOR_THRESHOLD
+    #: Settings to try, in order, on a poor page. An empty tuple turns the ladder off.
+    ladder: tuple[Rung, ...] = DEFAULT_LADDER
 
     def to_record(self) -> dict[str, object]:
         """Plain values for the result record. The cache path is a string."""
         data = asdict(self)
         data["model_cache"] = str(self.model_cache) if self.model_cache else None
+        data["ladder"] = [r.to_dict() for r in self.ladder]
         return data
 
     @classmethod
@@ -77,4 +98,8 @@ class Settings:
             num_threads=threads,
             do_ocr=_flag(source, ENV_OCR, defaults.do_ocr),
             do_table_structure=_flag(source, ENV_TABLES, defaults.do_table_structure),
+            poor_threshold=_threshold(source, defaults.poor_threshold),
+            ladder=parse_ladder(source[ENV_LADDER])
+            if source.get(ENV_LADDER, "").strip()
+            else defaults.ladder,
         )
