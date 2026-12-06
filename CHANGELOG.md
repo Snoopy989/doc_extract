@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.0](https://github.com/Snoopy989/doc_extract/compare/v0.3.0...v0.4.0) (2026-12-06)
+
+
+### Features
+
+* retry poor pages with stronger OCR and record every attempt ([#33](https://github.com/Snoopy989/doc_extract/issues/33)) ([574e366](https://github.com/Snoopy989/doc_extract/commit/574e366dfcdf533f719fd8e224c84b993358cfe4)), closes [#29](https://github.com/Snoopy989/doc_extract/issues/29)
+
 ## [0.3.0](https://github.com/Snoopy989/doc_extract/compare/v0.2.2...v0.3.0) (2026-12-06)
 
 
