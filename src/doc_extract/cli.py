@@ -16,9 +16,9 @@ from .settings import ENV_DEVICE, ENV_MODEL_CACHE, Settings
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="doc_extract",
-        description="Extract a PDF, Word, PowerPoint or image file with Docling.",
+        description="Extract a PDF, Word, PowerPoint, image or saved HTML file with Docling.",
     )
-    parser.add_argument("file", help="A .pdf, .docx, .pptx or image file")
+    parser.add_argument("file", help="A .pdf, .docx, .pptx, image or .html file")
     parser.add_argument("--device", choices=["gpu", "cpu"], help="Overrides DOC_EXTRACT_DEVICE.")
     parser.add_argument("--model-cache", type=Path, help="Overrides DOC_EXTRACT_MODEL_CACHE.")
     parser.add_argument("--full", action="store_true", help="Include the whole Docling document.")

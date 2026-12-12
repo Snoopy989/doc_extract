@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "doc_extract"
 version = "0.4.0"
-description = "Reads PDF, Word, PowerPoint and image files with Docling, for RAG ingestion."
+description = "Reads PDF, Word, PowerPoint, image and HTML files with Docling, for RAG ingestion."
 readme = "README.md"
 license = { file = "LICENSE" }
 requires-python = ">=3.11"
@@ -17,6 +17,8 @@ dependencies = [
   # build of the same version first.
   "docling[easyocr]==2.156.0",
   "torch==2.15.0",
+  # Cleans web pages before Docling reads them. Docling needs it too.
+  "beautifulsoup4>=4.12,<5",
 ]
 
 [project.optional-dependencies]
