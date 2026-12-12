@@ -15,7 +15,15 @@ from doc_extract import (
     UnsupportedFileType,
     extract,
 )
-from doc_extract.device import GpuProbe, check_device, probe_cuda
+from doc_extract.device import (
+    GpuProbe,
+    build_kind,
+    check_device,
+    describe,
+    probe_cuda,
+    probe_gpu,
+    visible_kinds,
+)
 from doc_extract.ladder import Rung
 from doc_extract.reader import MODELS_MARKER, build_converter, ensure_models
 
@@ -117,9 +125,56 @@ def test_check_device_returns_names() -> None:
 
 
 def test_real_probe_reports_without_crashing() -> None:
-    found = probe_cuda()
+    found = probe_gpu()
     assert isinstance(found.available, bool)
     assert found.detail
+    assert probe_cuda is probe_gpu  # the old name still works
+
+
+def test_build_kind_follows_the_pytorch_build() -> None:
+    assert build_kind("13.2", None) == "nvidia"
+    assert build_kind(None, "7.14.0") == "amd"
+    assert build_kind(None, None) is None
+
+
+def test_visible_kinds_reads_the_device_files() -> None:
+    assert visible_kinds(lambda p: p == "/dev/kfd") == ["amd"]
+    assert visible_kinds(lambda p: p == "/dev/nvidiactl") == ["nvidia"]
+    assert visible_kinds(lambda p: False) == []
+    assert isinstance(visible_kinds(), list)
+
+
+def test_describe_a_working_gpu() -> None:
+    assert describe("amd", True, "Radeon", []) == GpuProbe(True, "Radeon", "amd")
+
+
+def test_describe_a_cpu_build() -> None:
+    found = describe(None, False, "", ["nvidia"])
+    assert not found.available
+    assert "CPU build" in found.detail
+
+
+def test_describe_no_gpu_of_either_kind() -> None:
+    assert describe("nvidia", False, "", []).detail == "PyTorch found no NVIDIA GPU"
+    assert describe("amd", False, "", []).detail == "PyTorch found no AMD GPU"
+
+
+@pytest.mark.parametrize(
+    ("kind", "seen", "build", "use"),
+    [
+        ("nvidia", "amd", "NVIDIA (CUDA)", "AMD (ROCm)"),
+        ("amd", "nvidia", "AMD (ROCm)", "NVIDIA (CUDA)"),
+    ],
+)
+def test_the_wrong_kind_of_gpu_gives_a_structured_error(
+    sample_pdf: Path, kind: Any, seen: Any, build: str, use: str
+) -> None:
+    probe = describe(kind, False, "", [seen])
+    with pytest.raises(DeviceError) as caught:
+        extract(sample_pdf, Settings(device="gpu"), gpu_probe=lambda: probe)
+    assert caught.value.asked == "gpu"
+    assert f"the {build} build of PyTorch" in caught.value.found
+    assert f"Use the {use} image" in caught.value.found
 
 
 # ---- Settings ----

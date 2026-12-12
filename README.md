@@ -25,14 +25,14 @@ From a shell: `doc_extract file.pdf` prints a short summary as JSON. Add `--full
 
 ## Device: GPU or CPU
 
-The device is a setting. The default is `gpu`, and the target is NVIDIA on every platform.
+The device is a setting. The default is `gpu`. Which kind of GPU that means is chosen by the PyTorch build that is installed, not by a setting: the default PyTorch wheel on Linux is the CUDA build, for NVIDIA, and a ROCm build of PyTorch drives an AMD GPU. NVIDIA is the main target.
 
 | Setting | Meaning |
 | --- | --- |
-| `device="gpu"` or `DOC_EXTRACT_DEVICE=gpu` | Use the NVIDIA GPU. This is the default. |
+| `device="gpu"` or `DOC_EXTRACT_DEVICE=gpu` | Use the GPU that the PyTorch build supports. This is the default. |
 | `device="cpu"` or `DOC_EXTRACT_DEVICE=cpu` | Use the CPU. It runs only when set on purpose. |
 
-If the setting is `gpu` and no NVIDIA GPU is found, `extract` raises `DeviceError` and does not read the file. The error says what was asked for and what was found (`error.asked`, `error.found`). It never falls back to the CPU by itself, so a broken GPU setup shows up at once and not as slow, unexplained runs.
+If the setting is `gpu` and no GPU of that kind is found, `extract` raises `DeviceError` and does not read the file. The error says what was asked for and what was found (`error.asked`, `error.found`). It never falls back to the CPU by itself, so a broken GPU setup shows up at once and not as slow, unexplained runs. When only the other kind of GPU is visible (an AMD card handed to the CUDA build, or an NVIDIA card handed to the ROCm build), `error.found` says so and names the build to use instead. A ROCm build uses PyTorch's `cuda` device name, so `result.record["device"]` is `cuda` for both kinds.
 
 ## Settings
 
