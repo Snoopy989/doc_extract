@@ -1,6 +1,6 @@
 # doc_extract
 
-Reads PDF, Word, PowerPoint and image files with [Docling](https://github.com/docling-project/docling) and returns Docling's own structured document, with Docling's confidence grades for each page. Docling is the only extractor, so every file is read the same way and a bad result has one behavior to trace. It is the extraction step for the RAG worker. It has no database, embeddings or chunking.
+Reads PDF, Word, PowerPoint, image and HTML files with [Docling](https://github.com/docling-project/docling) and returns Docling's own structured document, with Docling's confidence grades for each page. Docling is the only extractor, so every file is read the same way and a bad result has one behavior to trace. It is the extraction step for the RAG worker. It has no database, embeddings or chunking.
 
 ## Use
 
@@ -77,7 +77,26 @@ Docling grades every PDF and image page. A page whose score (the mean of its lay
 | PowerPoint | `.pptx` |
 | Images | `.png`, `.jpg`, `.jpeg`, `.tif`, `.tiff`, `.bmp`, `.webp` |
 
-Not supported: the old `.doc` and `.ppt` formats (save them as `.docx` and `.pptx`), Excel, and web pages. A web page reader is planned in a separate issue.
+| Web pages | `.html`, `.htm`, or HTML passed in with `extract_html` |
+
+Not supported: the old `.doc` and `.ppt` formats (save them as `.docx` and `.pptx`), and Excel.
+
+## Web pages
+
+```python
+from doc_extract import extract_html
+
+result = extract_html(page_bytes, "https://example.com/guide", fetched_at=when)
+result.record["web"]  # url, fetched_at, title, canonical address, language, what was removed
+```
+
+`extract_html` reads a web page that the caller has already fetched. Fetching (robots rules, delays, following links) is the worker's job, so this package makes no network calls. A saved `.html` file goes through `extract` the same way, with no address.
+
+- **Cleaning.** Docling keeps every bit of text on a page, menus and footers included, so the page is cleaned first. When it has a `<main>` element, or exactly one `<article>`, only that part is read. Scripts, styles, menus (`<nav>`), page headers and footers, side bars, forms, frames, hidden elements, and elements whose role, class or id names a menu, footer, side bar, cookie notice, advert, share bar or pop up are removed. A header or footer inside an article stays.
+- **The result** is the same as for any file: a Docling document with headings, lists and tables. The page title (`<title>`, else `og:title`) becomes the document's title. `pages` is empty, because Docling does not grade HTML, and `file_type` is `html`.
+- **No GPU.** Docling reads HTML without a model, so the device setting is not checked and the record's `device` is `none`.
+- **Pages built by scripts** are read as they arrive, without running the scripts. When such a page shows almost no text, `result.warnings` says so.
+- **Revisions.** The address and the fetch time go into `result.record["web"]`, so the caller can store a changed page as a new version.
 
 ## Breaking change
 

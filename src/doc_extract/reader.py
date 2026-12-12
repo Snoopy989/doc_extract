@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import math
 from collections.abc import Callable
 from pathlib import Path
@@ -17,7 +18,7 @@ from .models import (
 )
 from .settings import Settings
 
-#: Docling input format names by file extension. Excel and web pages are not read yet.
+#: Docling input format names by file extension. Excel is not read yet.
 FILE_TYPES: dict[str, str] = {
     ".pdf": "pdf",
     ".docx": "docx",
@@ -29,6 +30,8 @@ FILE_TYPES: dict[str, str] = {
     ".tiff": "image",
     ".bmp": "image",
     ".webp": "image",
+    ".html": "html",
+    ".htm": "html",
 }
 
 OLD_FORMATS = {".doc": ".docx", ".ppt": ".pptx"}
@@ -201,7 +204,7 @@ def extract(
     model_fetcher: ModelFetcher = fetch_models,
     grader: Grader = page_score,
 ) -> ExtractionResult:
-    """Reads a PDF, Word, PowerPoint or image file with Docling.
+    """Reads a PDF, Word, PowerPoint, image or saved HTML file with Docling.
 
     The settings default to the environment (see Settings.from_env). With device "gpu" and no
     NVIDIA GPU, this raises DeviceError and does not read the file.
@@ -219,8 +222,15 @@ def extract(
     file_type = FILE_TYPES.get(suffix)
     if file_type is None:
         raise UnsupportedFileType(
-            f"{p.name}: only PDF, Word (.docx), PowerPoint (.pptx) and image files are supported."
+            f"{p.name}: only PDF, Word (.docx), PowerPoint (.pptx), image and HTML files are "
+            "supported."
         )
+    if file_type == "html":
+        # A saved web page. It needs no GPU and no models, so the device is not checked.
+        from .web import extract_html
+
+        result = extract_html(p.read_bytes(), None, settings)
+        return dataclasses.replace(result, path=str(p))
 
     use = settings or Settings.from_env()
     device = check_device(use.device, gpu_probe or probe_cuda)
