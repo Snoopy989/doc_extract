@@ -96,3 +96,11 @@ yet; this file only documents it.
 Workflow files were not changed when this was written. If a gap listed above is closed,
 update this file in the same pull request, so it keeps describing what the repository
 actually does.
+
+## Pull requests: one CI run per batch
+
+Standing rule from Phillip (also in [CLAUDE.md](../CLAUDE.md) at the repo root, so AI
+agents pick it up): do not open stacked pull requests that each run CI. Collect a batch
+on one integration branch (merge, not rebase), run the checks locally before pushing,
+push sparingly to a branch with an open pull request, and open one pull request into
+`main` per batch. Never merge into `main` without Phillip.
