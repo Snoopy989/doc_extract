@@ -106,3 +106,5 @@ ruff check . && ruff format --check . && mypy && pytest
 Tests build their own Word, PowerPoint and image files, and they run on a plain CPU machine with no network. Word and PowerPoint files are read by the real Docling, since that needs no models. PDF and image reading is replaced by a stand in, because a real read downloads models. Check those two by hand on a machine with the models (see the pull request that added them). This repo is public, so never commit real documents.
 
 Commits follow the conventional commit style (`feat:`, `fix:`, `docs:`, `chore:`). A `feat:` raises the minor version, a `fix:` the patch, and a breaking change uses `feat!:`. Releases and version numbers are automatic, see `SETUP.md`.
+
+Branching, build triggers, Actions minutes and the rule that pull requests are held and merged in batches: see `docs/BRANCHING_AND_BUILDS.md`.
