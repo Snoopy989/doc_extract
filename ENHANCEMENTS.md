@@ -45,6 +45,7 @@ Risks: vision models are slower than text extraction, they can invent text that 
 ## 5. Other ideas
 
 - Web pages (a separate issue).
-- Tune the retry ladder: the 0.5 threshold is a placeholder, so pick it from real pages. Merge replaced pages back into one Docling document (today each is kept in `replacements`).
+- Tune the retry ladder: the 0.5 threshold is a placeholder, so pick it from real pages with `python -m doc_extract.page_scores`. (Merging replaced pages back into one document is done: `result.merged_document()`.)
+- Picture descriptions (done, off by default, `DOC_EXTRACT_PICTURES=describe`). Still to try: skip logos with Docling's picture classifier (a local model), and pick the vision model for the vLLM server.
 - Legacy Word `.doc` and PowerPoint `.ppt` files, which need a conversion step.
 - Excel and plain text.

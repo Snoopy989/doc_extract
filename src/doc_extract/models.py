@@ -76,6 +76,19 @@ class PageGrades:
 
 
 @dataclass(frozen=True)
+class PictureDescription:
+    """A description of a picture, written by a vision model. It is not text from the page."""
+
+    #: Docling's reference to the picture in the document, such as "#/pictures/0".
+    ref: str
+    #: The page the picture is on. None for Word files, which Docling does not split into pages.
+    page: int | None
+    text: str
+    #: The model that wrote it.
+    model: str | None
+
+
+@dataclass(frozen=True)
 class ExtractionResult:
     """One extracted file: Docling's structured document and the record of how it was made."""
 
@@ -106,12 +119,53 @@ class ExtractionResult:
         """Pages that are still poor after the whole ladder, for review by exception."""
         return tuple(p.page for p in self.pages if p.flagged)
 
-    def markdown(self) -> str:
-        """The document as Markdown. Useful for a quick look, not for chunking."""
-        return str(self.document.export_to_markdown())
+    @property
+    def pictures(self) -> tuple[PictureDescription, ...]:
+        """The picture descriptions in the main document. Empty unless pictures are described.
 
-    def to_dict(self, *, include_document: bool = False) -> dict[str, Any]:
-        """Plain data for JSON. The full Docling document is included only when asked for."""
+        Docling also keeps each description on its picture (``picture.meta.description``), and
+        the Markdown export and chunkers include it after the picture.
+        """
+        found: list[PictureDescription] = []
+        for picture in getattr(self.document, "pictures", None) or ():
+            description = getattr(getattr(picture, "meta", None), "description", None)
+            if description is None or not description.text:
+                continue
+            prov = getattr(picture, "prov", None) or ()
+            found.append(
+                PictureDescription(
+                    ref=picture.self_ref,
+                    page=prov[0].page_no if prov else None,
+                    text=description.text,
+                    model=description.created_by,
+                )
+            )
+        return tuple(found)
+
+    def merged_document(self) -> Any:
+        """One Docling document with each replaced page swapped in for its first read.
+
+        A new document is built each time; ``document`` and ``replacements`` are not changed.
+        When no page was replaced this is ``document`` itself.
+        """
+        from .merge import merge_pages
+
+        return merge_pages(self.document, self.replacements)
+
+    def markdown(self, *, merged: bool = False) -> str:
+        """The document as Markdown. Useful for a quick look, not for chunking.
+
+        With ``merged`` the replaced pages are swapped in first (see ``merged_document``).
+        """
+        document = self.merged_document() if merged else self.document
+        return str(document.export_to_markdown())
+
+    def to_dict(self, *, include_document: bool = False, merged: bool = False) -> dict[str, Any]:
+        """Plain data for JSON. The full Docling document is included only when asked for.
+
+        With ``merged`` the included document is ``merged_document()``, and the replacement
+        documents are left out, since they are already in it.
+        """
         data: dict[str, Any] = {
             "path": self.path,
             "file_type": self.file_type,
@@ -136,9 +190,12 @@ class ExtractionResult:
             ],
             "flagged_pages": list(self.flagged_pages),
             "replaced_pages": sorted(self.replacements),
+            "pictures": [asdict(p) for p in self.pictures],
             "record": self.record,
         }
-        if include_document:
+        if include_document and merged:
+            data["document"] = self.merged_document().export_to_dict()
+        elif include_document:
             data["document"] = self.document.export_to_dict()
             data["replacement_documents"] = {
                 str(page): doc.export_to_dict() for page, doc in sorted(self.replacements.items())

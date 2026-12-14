@@ -85,8 +85,11 @@ def find_files(folder: Path) -> list[Path]:
 
 
 def score_settings(settings: Settings) -> Settings:
-    """The same settings with the retry ladder off, so each page shows its first read."""
-    return dataclasses.replace(settings, ladder=())
+    """The same settings with the retry ladder off, so each page shows its first read.
+
+    Picture descriptions are off too: they do not change the scores and would only add time.
+    """
+    return dataclasses.replace(settings, ladder=(), pictures="off")
 
 
 def _default_extract(path: Path, settings: Settings) -> ExtractionResult:
