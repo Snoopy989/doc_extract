@@ -39,7 +39,7 @@ def test_cli_gpu_without_a_gpu_exits_with_the_structured_error(
     from doc_extract import device
 
     monkeypatch.setattr(
-        "doc_extract.reader.probe_cuda", lambda: device.GpuProbe(False, "no GPU here")
+        "doc_extract.reader.probe_gpu", lambda: device.GpuProbe(False, "no GPU here")
     )
     assert cli.main([str(sample_docx), "--device", "gpu"]) == 1
     assert "no GPU here" in capsys.readouterr().err

@@ -7,7 +7,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from .device import GpuProbe, check_device, probe_cuda
+from .device import GpuProbe, check_device, probe_gpu
 from .ladder import Grader, Rung, page_score, run_ladder
 from .models import (
     ExtractionError,
@@ -204,7 +204,7 @@ def extract(
     """Reads a PDF, Word, PowerPoint or image file with Docling.
 
     The settings default to the environment (see Settings.from_env). With device "gpu" and no
-    NVIDIA GPU, this raises DeviceError and does not read the file.
+    GPU of the kind PyTorch was built for, this raises DeviceError and does not read the file.
     """
     from . import __version__
 
@@ -223,7 +223,7 @@ def extract(
         )
 
     use = settings or Settings.from_env()
-    device = check_device(use.device, gpu_probe or probe_cuda)
+    device = check_device(use.device, gpu_probe or probe_gpu)
     ensure_models(use, file_type, model_fetcher)
     try:
         converter = converter_factory(use, device, None)

@@ -53,7 +53,8 @@ def _threshold(source: Mapping[str, str], default: float) -> float:
 class Settings:
     """How a file is read. The retry ladder (a later change) will vary these per page."""
 
-    #: "gpu" needs an NVIDIA GPU and stops with an error if there is none. "cpu" runs on the CPU.
+    #: "gpu" needs a GPU of the kind PyTorch was built for (NVIDIA for CUDA, AMD for ROCm) and stops
+    #: with an error if there is none. "cpu" runs on the CPU.
     device: Device = "gpu"
     #: Where Docling's models are kept. Models download here on first use and are never in the repo.
     #: None leaves Docling's own default folder.
