@@ -1,4 +1,4 @@
-"""Reads PDF, Word, PowerPoint and image files with Docling, the only extractor."""
+"""Reads PDF, Word, PowerPoint, image and HTML files with Docling, the only extractor."""
 
 from __future__ import annotations
 
@@ -18,6 +18,7 @@ from .models import (
 )
 from .reader import extract
 from .settings import Settings
+from .web import clean_html, extract_html
 
 __all__ = [
     "DeviceError",
@@ -27,5 +28,7 @@ __all__ = [
     "Settings",
     "UnsupportedFileType",
     "__version__",
+    "clean_html",
     "extract",
+    "extract_html",
 ]
