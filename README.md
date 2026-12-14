@@ -61,6 +61,32 @@ Docling grades every PDF and image page. A page whose score (the mean of its lay
 - Set `DOC_EXTRACT_LADDER` to a JSON list such as `[{"name": "forced_ocr", "force_ocr": true}, {"name": "big", "ocr_scale": 4.0, "ocr_engine": "rapidocr"}]`. Engines are `auto`, `rapidocr` and `easyocr`. A rung with `ocr_scale` must name `rapidocr` or `easyocr`, because Docling's auto engine ignores the scale. An empty list `[]` turns retrying off, but poor pages are still flagged. With `DOC_EXTRACT_OCR` false nothing is retried either, and Word and PowerPoint files have no grades to retry on.
 - The EasyOCR models are fetched into the model cache only when the ladder uses them.
 
+## Setting the poor page threshold
+
+The threshold of 0.5 is a placeholder. `python -m doc_extract.page_scores` sets it from your own documents in two steps. The documents stay on your machine; never commit them.
+
+1. **Score.** Put sample PDF and image files in a folder (subfolders are read too; Word and PowerPoint files are skipped, since Docling does not grade them). The ladder is turned off for this run, whatever `DOC_EXTRACT_LADDER` says, so each page shows its first read.
+
+   ```
+   # GPU (the default device)
+   python -m doc_extract.page_scores score samples/ --csv scores.csv --model-cache ~/doc_extract_models
+
+   # CPU, on purpose
+   python -m doc_extract.page_scores score samples/ --csv scores.csv --device cpu --model-cache ~/doc_extract_models
+   ```
+
+   It prints one row per page: file, page, the layout, OCR, parse and table scores, the page score the ladder compares, and Docling's mean and low grades. `--sort score` lists the lowest pages first. A file that cannot be read is reported and skipped. The first run downloads the models into the cache folder, so it needs access to Hugging Face. For CPU only, install a CPU build of PyTorch first: `pip install torch==2.15.0 --index-url https://download.pytorch.org/whl/cpu`. CPU is much slower, so start with a few files.
+
+2. **Label.** Open `scores.csv` and look at each page's extraction (for example `doc_extract file.pdf --markdown`). Write `good` or `bad` in the `label` column. Rows left empty are ignored, so label as many as you like.
+
+3. **Suggest.**
+
+   ```
+   python -m doc_extract.page_scores suggest scores.csv
+   ```
+
+   It prints the score spread of the bad and good pages, what the current threshold does, and two candidates: just above the highest scoring bad page (every labeled bad page is caught), and the threshold with the fewest mistakes (bad pages missed plus good pages sent up the ladder). When they differ, a bad page is scoring high, so look at it before choosing. Set the result as `DOC_EXTRACT_POOR_THRESHOLD`.
+
 ## What a result holds
 
 1. **The document.** Docling's structured document, with tables, headings, reading order and page numbers. Use `result.to_dict(include_document=True)` for plain data.
