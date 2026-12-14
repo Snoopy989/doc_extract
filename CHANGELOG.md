@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.5.0](https://github.com/Snoopy989/doc_extract/compare/v0.4.0...v0.5.0) (2026-12-14)
+
+
+### Features
+
+* read web pages (HTML) with Docling, after removing menus, footers and ads ([#37](https://github.com/Snoopy989/doc_extract/issues/37)) ([0b8901d](https://github.com/Snoopy989/doc_extract/commit/0b8901db685f90d111519084f01e47628b41b82e))
+* support AMD GPUs through a ROCm build of PyTorch, and name the wrong GPU kind ([#36](https://github.com/Snoopy989/doc_extract/issues/36)) ([1e71888](https://github.com/Snoopy989/doc_extract/commit/1e718882a72c46158ee8c2c866db94ff3d69efa5))
+
+
+### Documentation
+
+* branching, build triggers and batched merges ([#39](https://github.com/Snoopy989/doc_extract/issues/39)) ([1b495b5](https://github.com/Snoopy989/doc_extract/commit/1b495b5577d51d101a9f8740ff939e1f82cfa1fb))
+
 ## [0.4.0](https://github.com/Snoopy989/doc_extract/compare/v0.3.0...v0.4.0) (2026-12-06)
 
 
