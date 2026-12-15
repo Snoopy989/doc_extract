@@ -1,8 +1,10 @@
 version: 2
 updates:
-  # Version updates are off for Python. They only raise the minimum versions in
-  # pyproject.toml, which is not useful for a package other projects install. Security
-  # updates still arrive, and the weekly audit (security.yml) checks for advisories.
+  # Version updates are off for Python. For ranges they only raise the minimum versions in
+  # pyproject.toml, which is not useful for a package other projects install. The exact pins
+  # (Docling, PyTorch) change behavior between releases, so they are bumped by hand in a
+  # batch, not one pull request (and one CI run and release) each. Security updates still
+  # arrive, and the weekly audit (security.yml) checks for advisories.
   - package-ecosystem: pip
     directory: /
     open-pull-requests-limit: 0

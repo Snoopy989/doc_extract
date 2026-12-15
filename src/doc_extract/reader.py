@@ -87,13 +87,20 @@ def build_converter(settings: Settings, device: str, rung: Rung | None = None) -
     from docling.datamodel.accelerator_options import AcceleratorDevice, AcceleratorOptions
     from docling.datamodel.base_models import InputFormat
     from docling.datamodel.pipeline_options import (
+        ConvertPipelineOptions,
         EasyOcrOptions,
         OcrAutoOptions,
         OcrMode,
         PdfPipelineOptions,
         RapidOcrOptions,
     )
-    from docling.document_converter import DocumentConverter, ImageFormatOption, PdfFormatOption
+    from docling.document_converter import (
+        DocumentConverter,
+        ImageFormatOption,
+        PdfFormatOption,
+        PowerpointFormatOption,
+        WordFormatOption,
+    )
 
     options = PdfPipelineOptions(
         accelerator_options=AcceleratorOptions(
@@ -105,6 +112,7 @@ def build_converter(settings: Settings, device: str, rung: Rung | None = None) -
     )
     if settings.model_cache is not None:
         options.artifacts_path = settings.model_cache
+    _picture_options(options, settings)
     if rung is not None:
         engines = {"auto": OcrAutoOptions, "rapidocr": RapidOcrOptions, "easyocr": EasyOcrOptions}
         extra: dict[str, Any] = {}
@@ -114,13 +122,65 @@ def build_converter(settings: Settings, device: str, rung: Rung | None = None) -
             extra["scale"] = rung.ocr_scale
         options.do_ocr = True
         options.ocr_options = engines[rung.ocr_engine](**extra)
+    # Word and PowerPoint use Docling's simple pipeline, which takes only the picture settings.
+    office = ConvertPipelineOptions(accelerator_options=options.accelerator_options)
+    _picture_options(office, settings)
     return DocumentConverter(
         allowed_formats=[InputFormat.PDF, InputFormat.DOCX, InputFormat.PPTX, InputFormat.IMAGE],
         format_options={
             InputFormat.PDF: PdfFormatOption(pipeline_options=options),
             InputFormat.IMAGE: ImageFormatOption(pipeline_options=options),
+            InputFormat.DOCX: WordFormatOption(pipeline_options=office),
+            InputFormat.PPTX: PowerpointFormatOption(pipeline_options=office),
         },
     )
+
+
+def _picture_options(options: Any, settings: Settings) -> None:
+    """Turns on picture descriptions through the vision model server, when the settings ask."""
+    if settings.pictures != "describe":
+        return
+    from docling.datamodel.pipeline_options import PictureDescriptionApiOptions
+
+    headers = {"Authorization": f"Bearer {settings.picture_key}"} if settings.picture_key else {}
+    options.enable_remote_services = True
+    options.do_picture_description = True
+    options.picture_description_options = PictureDescriptionApiOptions(
+        url=settings.picture_url,  # type: ignore[arg-type]  # pydantic turns it into a URL
+        params={"model": settings.picture_model},
+        headers=headers,
+        prompt=settings.picture_prompt,
+        timeout=settings.picture_timeout,
+        picture_area_threshold=settings.picture_min_area,
+    )
+
+
+def _check_pictures(document: Any, settings: Settings) -> list[str]:
+    """Marks each description with the model that wrote it, and lists the pictures that got none.
+
+    Docling does not fail a file when the server cannot describe a picture: it logs the error and
+    leaves the description empty. Those pictures are reported as warnings and keep no description.
+    Pictures skipped as too small have no description at all and are not reported.
+    """
+    if settings.pictures != "describe":
+        return []
+    missing: list[str] = []
+    for picture in getattr(document, "pictures", None) or ():
+        meta = getattr(picture, "meta", None)
+        description = getattr(meta, "description", None)
+        if description is None:
+            continue
+        if not str(description.text or "").strip():
+            picture.meta.description = None
+            missing.append(picture.self_ref)
+            continue
+        description.created_by = settings.picture_model
+    if not missing:
+        return []
+    return [
+        f"{len(missing)} picture(s) could not be described by {settings.picture_model} "
+        f"({', '.join(missing[:5])}{', ...' if len(missing) > 5 else ''}). The text is kept."
+    ]
 
 
 def _number(value: object) -> float | None:
@@ -175,6 +235,7 @@ def _rerunner(
             raise ExtractionError(
                 f"Docling could not read page {page} ({'; '.join(found) or status})."
             )
+        found += tuple(_check_pictures(converted.document, settings))
         if found:
             problems[(rung.name, page)] = found
         grades = _page_grades(getattr(converted, "confidence", None))
@@ -250,6 +311,7 @@ def extract(
 
     pages = _page_grades(getattr(converted, "confidence", None))
     warnings = [str(e) for e in converted.errors]
+    warnings.extend(_check_pictures(converted.document, use))
     replacements: dict[int, Any] = {}
     if pages:
         problems: dict[tuple[str, int], tuple[str, ...]] = {}

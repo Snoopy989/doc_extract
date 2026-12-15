@@ -14,6 +14,7 @@ from .models import (
     ExtractionError,
     ExtractionResult,
     PageGrades,
+    PictureDescription,
     UnsupportedFileType,
 )
 from .reader import extract
@@ -25,6 +26,7 @@ __all__ = [
     "ExtractionError",
     "ExtractionResult",
     "PageGrades",
+    "PictureDescription",
     "Settings",
     "UnsupportedFileType",
     "__version__",

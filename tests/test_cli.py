@@ -61,3 +61,13 @@ def test_ocr_can_be_switched_off_by_the_environment(
     monkeypatch.setenv("DOC_EXTRACT_OCR", "false")
     assert cli.main([str(sample_docx), "--device", "cpu"]) == 0
     assert json.loads(capsys.readouterr().out)["record"]["settings"]["do_ocr"] is False
+
+
+def test_cli_merged_flag(sample_docx: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    # A Word file has no retried pages, so the merged document is the document itself.
+    assert cli.main([str(sample_docx), "--device", "cpu", "--markdown", "--merged"]) == 0
+    assert "A Title" in capsys.readouterr().out
+    assert cli.main([str(sample_docx), "--device", "cpu", "--full", "--merged"]) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert "document" in data
+    assert "replacement_documents" not in data
