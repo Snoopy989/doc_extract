@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "doc_extract"
-version = "0.5.0"
+version = "0.6.0"
 description = "Reads PDF, Word, PowerPoint, image and HTML files with Docling, for RAG ingestion."
 readme = "README.md"
 license = { file = "LICENSE" }

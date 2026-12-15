@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.6.0](https://github.com/Snoopy989/doc_extract/compare/v0.5.0...v0.6.0) (2026-12-15)
+
+
+### Features
+
+* page score tool, merged retried pages, and opt-in picture descriptions ([#42](https://github.com/Snoopy989/doc_extract/issues/42)) ([fd10080](https://github.com/Snoopy989/doc_extract/commit/fd100808f0e87ab13d13b4dcf1fa714d05de506f))
+
 ## [0.5.0](https://github.com/Snoopy989/doc_extract/compare/v0.4.0...v0.5.0) (2026-12-14)
 
 
